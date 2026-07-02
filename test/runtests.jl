@@ -1772,7 +1772,7 @@ end
     # Host-agnostic guarantee: no web-framework or notebook-system reference
     # may ever appear in src/. This test is the enforcement.
     src_dir = joinpath(dirname(@__DIR__), "src")
-    banned = ["Therapy", "Pluto", "Sessions.jl", "PlutoIslands"]
+    banned = ["Therapy", "Pluto", "Sessions.jl", "Snapshot.jl", "using Snapshot"]
     for (root, _, files) in walkdir(src_dir), f in files
         endswith(f, ".jl") || continue
         content = read(joinpath(root, f), String)

@@ -84,7 +84,7 @@ write("plot.html", WM.html_snippet(fig))   # self-contained fragment""")
                 Li(A(:href => "https://grouptherapyorg.github.io/Therapy.jl/examples/", :target => "_blank",
                      :class => "text-accent-500 hover:text-accent-600 underline", "Therapy.jl docs"),
                    " — an interactive 2×2 dashboard where three signals re-render four Makie plots client-side"),
-                Li("PlutoIslands.jl — published Pluto notebooks whose figure cells stay reactive without a Julia server"),
+                Li("Snapshot.jl — published Pluto notebooks whose figure cells stay reactive without a Julia server"),
                 Li("This site — every plot, including the ", A(:href => "/WasmMakie.jl/gallery/", :class => "text-accent-500 hover:text-accent-600 underline", "32-scene gallery"), ", is WasmMakie output")
             )
         )

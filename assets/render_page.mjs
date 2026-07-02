@@ -13,7 +13,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const [, , htmlPath, outPng, probesArg] = process.argv
 
 // playwright resolution: $PLAYWRIGHT_NODE_MODULES, repo-local node_modules,
-// or a sibling Therapy.jl checkout (same chain PlutoIslands uses).
+// or a sibling Therapy.jl checkout (same chain Snapshot.jl uses).
 const candidates = [
   process.env.PLAYWRIGHT_NODE_MODULES,
   path.join(HERE, "..", "node_modules/"),

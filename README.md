@@ -37,7 +37,7 @@ For interactive islands (stateless recompute), the HOST compiles a figure
 kernel with WasmTarget and wraps the module:
 
 ```julia
-# host side (e.g. Therapy/PlutoIslands build step) — WasmMakie itself never compiles
+# host side (e.g. Therapy/Snapshot.jl build step) — WasmMakie itself never compiles
 bytes = WasmTarget.compile_multi([(my_figure_kernel, (), "show")]; ...)  # + import_specs()
 write("island.html", "<!doctype html><html><body>" *
       wasm_html_snippet(bytes, "show"; width = 400, height = 300) * "</body></html>")

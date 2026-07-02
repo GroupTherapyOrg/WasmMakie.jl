@@ -60,7 +60,7 @@ second = WM.html_snippet(fig2; fonts = false)  # reuses them""")
                    " functions (the pattern in ",
                    A(:href => "/WasmMakie.jl/getting-started/", :class => "text-accent-500 hover:text-accent-600 underline", "Getting Started"),
                    ")"),
-                Li(Code(:class => "text-accent-500 font-mono", "PlutoIslands.jl"),
+                Li(Code(:class => "text-accent-500 font-mono", "Snapshot.jl"),
                    " — published notebooks whose WasmMakie figure cells stay reactive serverlessly"),
                 Li("Anything else — the contract is five functions and a canvas; no framework required")
             )
