@@ -468,7 +468,10 @@ end
     # at 14.6KB vs our 4.7KB; ntuple-closure form overflowed the compiler —
     # WTGAP queued for W-003.)
     native = geom_kernel_c005(0.25, -0.5)
-    bytes = WasmTarget.compile(geom_kernel_c005, (Float64, Float64))
+    # Bundle-size decisions belong to WT's production pipeline, not its raw
+    # unoptimized/debug artifact (which intentionally retains closed-world type
+    # metadata for diagnostics). The optimized bytes are also what hosts ship.
+    bytes = WasmTarget.compile(geom_kernel_c005, (Float64, Float64); optimize=true)
     @test length(bytes) > 8 && length(bytes) < 10_000
     dir = mktempdir()
     wasm_path = joinpath(dir, "geom.wasm")
