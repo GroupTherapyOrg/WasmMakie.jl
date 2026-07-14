@@ -73,6 +73,7 @@ export CANVAS_OPS, import_specs, js_glue, font_faces_json, FONT_FACES
 export AbstractCtx, WasmCtx, RecordingCtx, Command, to_json
 export Figure, Axis, GridPosition, cycle_color
 export lines!, scatter!, barplot!, heatmap!, image!, render!
+export limits!, xlims!, ylims!, autolimits!, poly!
 export GlyphExtent, ExtentProvider, glyph_extent!, text_advance!, string_extent!
 export GlyphCollection, glyph_collection!, halign2num, valign2num
 export TableExtents

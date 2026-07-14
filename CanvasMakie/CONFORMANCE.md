@@ -49,9 +49,13 @@ play against the shared reference set.
 | CairoMakie | reference (identity) | the recorded set |
 | **CanvasMakie** | **150/166 (90.4%)** | short_tests 19/20 · primitives 25/30 · makielayout 21/23 · examples2d 85/93; 2D scope (3D/volume/video skipped, denominator excludes them) |
 
-Remaining fails are antialiasing-engine deltas (dense thin geometry) and
-two reference-artifact cases — the per-test breakdown with scores lives in
-`reftests/scores_*.tsv` (a ratchet: numbers may only improve).
+Remaining misses include subpixel/marker transforms, nonlinear coordinate
+transforms, arrows/quiver, contour colors, and wrapped/LaTeX labels. One pie
+case errors loudly because pattern fills are not implemented. The exact
+per-test breakdown and score lives in `reftests/scores_*.tsv` (a ratchet:
+numbers may only improve); `../PARITY_AUDIT.md` summarizes the prioritized
+product-level gaps without presenting the 90.4% backend score as full static-
+core API coverage.
 
 Additional parity gates (beyond the reference suite):
 

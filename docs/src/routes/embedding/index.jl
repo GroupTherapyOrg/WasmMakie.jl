@@ -34,9 +34,9 @@ second = WM.html_snippet(fig2; fonts = false)  # reuses them""")
                 Li(Code(:class => "text-accent-500 font-mono", "import_specs()"),
                    " — the canvas2d import declarations WasmTarget compiles against"),
                 Li(Code(:class => "text-accent-500 font-mono", "js_glue()"),
-                   " — the JS implementations of those imports (the actual Canvas2D calls), exposed as ",
+                   " — the JS implementations of those imports plus the persistent-canvas frame presenter, exposed as ",
                    Code(:class => "text-accent-500 font-mono", "canvas2d_imports"), " / ",
-                   Code(:class => "text-accent-500 font-mono", "window.__tw_canvas_glue")),
+                   Code(:class => "text-accent-500 font-mono", "canvas2d_frame_presenter")),
                 Li(Code(:class => "text-accent-500 font-mono", "font_faces_json()"),
                    " — the bundled FontFaces for ", Code(:class => "text-accent-500 font-mono", "canvas2d_load_fonts")),
                 Li(Code(:class => "text-accent-500 font-mono", "wasm_html_snippet(bytes, export_name; width, height)"),
@@ -48,6 +48,22 @@ second = WM.html_snippet(fig2; fonts = false)  # reuses them""")
                 " emits draw calls through the imports; on the host the same figure renders through ",
                 Code(:class => "text-accent-500 font-mono", "RecordingCtx()"),
                 " — the two streams are bit-identical (the differential corpus gates this)."
+            )
+        ),
+
+        Div(:class => "space-y-4",
+            H2(:class => "text-2xl font-serif font-semibold text-warm-900 dark:text-warm-100", "Reactive frame presentation"),
+            P(:class => "text-warm-600 dark:text-warm-400",
+                "Reactive hosts keep one visible canvas. Wasm draws into a detached OffscreenCanvas, and ",
+                Code(:class => "text-accent-500 font-mono", "present()"),
+                " coalesces rapid updates and copies only the newest complete buffer during requestAnimationFrame. ",
+                "Therapy and Snapshot share this WasmMakie primitive while retaining their own logical-update schedulers."
+            ),
+            P(:class => "text-warm-600 dark:text-warm-400",
+                "This is the standard browser compositor model defined by the ",
+                A(:href => "https://html.spec.whatwg.org/multipage/canvas.html", :target => "_blank",
+                  :class => "text-accent-500 hover:text-accent-600 underline", "WHATWG Canvas specification"),
+                ", not a host-specific transition effect."
             )
         ),
 
