@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/GroupTherapyOrg/WasmMakie.jl/compare/v0.1.2...v0.1.3) (2026-07-14)
+
+
+### Features
+
+* present interactive frames without flicker ([#6](https://github.com/GroupTherapyOrg/WasmMakie.jl/issues/6)) ([80f27a0](https://github.com/GroupTherapyOrg/WasmMakie.jl/commit/80f27a09edcacd624af6771a8c10f111fbb49637))
+
 ## [0.1.2](https://github.com/GroupTherapyOrg/WasmMakie.jl/compare/v0.1.1...v0.1.2) (2026-06-16)
 
 
