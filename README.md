@@ -2,7 +2,7 @@
 
 **Makie's plotting API, rendered through HTML Canvas2D, compiled to WebAssembly.**
 
-WasmMakie gives you Makie's exact user-facing API — `Figure`, `Axis`, `lines!`, `scatter!`,
+WasmMakie provides a focused, Makie-compatible 2D API — `Figure`, `Axis`, `lines!`, `scatter!`,
 `heatmap!`, themes, layouts — with all plotting logic (tick finding, layout solving, color
 mapping, text layout, rendering) running as a WasmGC module in the browser, compiled from
 Julia by [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl). No Julia server,
@@ -47,10 +47,25 @@ Both forms are verified end-to-end in headless Chromium by the E-001 suite gate
 (`embedding contract GA` testset).
 
 The full contract surface a host consumes: `import_specs()`, `js_glue()`
-(includes the `canvas2d_load_fonts` FontFace loader), `js_specs()`,
+(includes the FontFace loader and buffered frame presenter), `js_specs()`,
 `replay_js()`, `font_faces_json()`, `html_snippet(fig)`,
 `wasm_html_snippet(bytes, export)`. Completion signal: the canvas gets
 `data-wasmmakie-done="1"` once drawn.
+
+### Flicker-free reactive frames
+
+`js_glue()` implements the browser-standard front/back-buffer model. Hosts use
+`canvas2d_frame_presenter(front)` to bind wasm imports to a detached
+`OffscreenCanvas`; `present()` coalesces rapid updates and copies the newest
+complete frame into the same visible canvas during `requestAnimationFrame`.
+The front canvas is never removed, resized unnecessarily, or replaced by a
+serialized image. Therapy uses this contract for ordinary `@island` apps, and
+Snapshot uses the same primitives with notebook-wide bond scheduling.
+
+The design follows the [WHATWG Canvas and OffscreenCanvas](https://html.spec.whatwg.org/multipage/canvas.html)
+and [animation-frame](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#animation-frames)
+standards. The host decides when a logical update is complete; WasmMakie owns
+how that complete frame is buffered and presented.
 
 ## Architecture: two tracks, one draw layer
 
@@ -117,6 +132,10 @@ Makie's backend interface with cross-backend reference scores — see
 [CanvasMakie/CONFORMANCE.md](CanvasMakie/CONFORMANCE.md). Current 2D
 reference pass rate: **150/166 (90.4%)** against the CairoMakie reference
 set.
+
+The dated, scope-separated [parity audit](PARITY_AUDIT.md) records the exact
+remaining reference misses, the static-core compatibility surface, and the
+priority order for the next high-value Makie features.
 
 ## Status
 

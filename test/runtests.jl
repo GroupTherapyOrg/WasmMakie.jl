@@ -43,6 +43,9 @@ import Base64 as _B64check
     # js_glue: every op present, structurally sound
     glue = js_glue()
     @test occursin("function canvas2d_imports(target)", glue)
+    @test occursin("function canvas2d_create_back_buffer(width, height)", glue)
+    @test occursin("function canvas2d_present_frame(front, frame, width, height, token)", glue)
+    @test occursin("function canvas2d_frame_presenter(front)", glue)
     for op in ops
         @test occursin("$(op.name):", glue)
     end
@@ -765,6 +768,29 @@ end
     @test length(r.commands) > 120
 end
 
+@testset "Makie-compatible limits and polygon API" begin
+    fig = Figure()
+    ax = Axis(fig[1, 1])
+    lines!(ax, [0.0, 10.0], [1.0, 3.0])
+    xlims!(ax, -2, 8)
+    ylims!(ax, (nothing, 4))
+    @test WasmMakie.final_limits(ax) == (-2.0, 8.0, 0.9, 4.0)
+    limits!(ax, (8, -2), (-1, 5))
+    @test WasmMakie.final_limits(ax) == (8.0, -2.0, -1.0, 5.0)
+    autolimits!(ax)
+    @test WasmMakie.final_limits(ax) == (-0.5, 10.5, 0.9, 3.1)
+
+    p = poly!(ax, [(0.0, 0.0), (2.0, 0.0), (1.0, 3.0)];
+              color=:red, strokecolor=:blue, strokewidth=2)
+    @test p.xs == [0.0, 2.0, 1.0] && p.ys == [0.0, 0.0, 3.0]
+    @test WasmMakie.data_limits(p) == (0.0, 2.0, 0.0, 3.0)
+    @test p.strokewidth == 2.0
+    p2 = poly!(ax, [3, 4, 3], [0, 1, 2])
+    @test p2.xs == [3.0, 4.0, 3.0]
+    r = RecordingCtx(); render!(fig, r)
+    @test any(c -> c.op === :fill_nonzero, r.commands)
+end
+
 @testset "wave-1 stats recipes (R-002 complete)" begin
     ax = Axis(Figure()[1, 1])
     st = stairs!(ax, [0.0, 1.0, 2.0], [0.0, 1.0, 0.5])
@@ -1290,6 +1316,14 @@ function w005_mesh()
           color = [:red, :green, :blue])
     render!(fig, WasmCtx()); return Int64(0)
 end
+function w005_poly_limits()
+    fig = Figure(size = (240.0, 180.0))
+    ax = Axis(fig[1, 1])
+    poly!(ax, Float64[0.0, 2.0, 1.0], Float64[0.0, 0.0, 3.0];
+          color = :orange, strokecolor = :blue, strokewidth = 2.0)
+    limits!(ax, -1.0, 3.0, -0.5, 3.5)
+    render!(fig, WasmCtx()); return Int64(0)
+end
 function w005_grid()
     fig = Figure(size = (400.0, 300.0))
     lines!(Axis(fig[1, 1]), [0.0, 1.0, 2.0], [0.1, 0.7, 0.4])
@@ -1387,6 +1421,12 @@ end
                 ax = Axis(fig[1, 1])
                 mesh!(ax, [0.0, 1.0, 0.5], [0.0, 0.0, 1.0], Int64[1, 2, 3];
                       color = [:red, :green, :blue])
+            end),
+            ("poly-limits", w005_poly_limits, (240.0, 180.0), fig -> begin
+                ax = Axis(fig[1, 1])
+                poly!(ax, [0.0, 2.0, 1.0], [0.0, 0.0, 3.0];
+                      color = :orange, strokecolor = :blue, strokewidth = 2.0)
+                limits!(ax, -1.0, 3.0, -0.5, 3.5)
             end),
             ("grid", w005_grid, (400.0, 300.0), fig -> begin
                 lines!(Axis(fig[1, 1]), [0.0, 1.0, 2.0], [0.1, 0.7, 0.4])

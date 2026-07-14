@@ -218,7 +218,12 @@ end
 The canonical JS import-object factory, generated from the ops table. Defines
 `canvas2d_imports(target)` where `target` is a `<canvas>` element or a 2d
 context; returns the object to pass as the `canvas2d` wasm import module.
-Also defines `canvas2d_load_fonts(faces)` — an async FontFace loader hosts
+Also defines the standards-based frame helpers
+`canvas2d_create_back_buffer(width, height)`,
+`canvas2d_present_frame(front, frame, width, height, token)`, and
+`canvas2d_frame_presenter(front)`. Hosts use these to keep one visible canvas,
+render into a detached buffer, and present complete frames on the browser's
+animation clock. `canvas2d_load_fonts(faces)` is an async FontFace loader hosts
 await before drawing so `fill_text`/`measure_text` use the bundled Makie
 fonts (T-001; faces shape = `font_faces_json()`). Hosts embed this string
 verbatim — it is the only JS implementation of the ops table anywhere.
@@ -234,6 +239,58 @@ function canvas2d_imports(target) {
   const setFont = () => { ctx.font = (S.font.italic ? 'italic ' : '') + S.font.weight + ' ' + S.font.size + 'px ' + S.fonts[S.font.fam]; };
   return {
 $entries
+  };
+}
+function canvas2d_create_back_buffer(width, height) {
+  const w = Math.max(1, Number(width) || 1), h = Math.max(1, Number(height) || 1);
+  const frame = typeof OffscreenCanvas === 'function'
+    ? new OffscreenCanvas(w, h)
+    : document.createElement('canvas');
+  frame.width = w;
+  frame.height = h;
+  return frame;
+}
+function canvas2d_present_frame(front, frame, width, height, token) {
+  const w = Math.max(1, Number(width) || 1), h = Math.max(1, Number(height) || 1);
+  if (front.width !== w) front.width = w;
+  if (front.height !== h) front.height = h;
+  const ctx = front.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // clear + draw execute in one task before the browser paints, so no empty
+  // intermediate frame is observable.
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(frame, 0, 0);
+  front.dataset.wasmmakieDone = '1';
+  front.dataset.wasmmakiePresentation = String(
+    Number(front.dataset.wasmmakiePresentation || 0) + 1);
+  if (token !== undefined) front.dataset.wasmmakieFrame = String(token);
+  return front;
+}
+function canvas2d_frame_presenter(front) {
+  let frame = canvas2d_create_back_buffer(front.width, front.height);
+  let requested = 0, presented = 0, scheduled = false;
+  const sync_size = () => {
+    if (frame.width !== front.width || frame.height !== front.height)
+      frame = canvas2d_create_back_buffer(front.width, front.height);
+  };
+  const present = () => {
+    const token = ++requested;
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        const latest = requested;
+        canvas2d_present_frame(front, frame, frame.width, frame.height, latest);
+        presented = latest;
+      });
+    }
+    return token;
+  };
+  return {
+    get target() { sync_size(); return frame; },
+    present,
+    get requested() { return requested; },
+    get presented() { return presented; },
   };
 }
 async function canvas2d_load_fonts(faces) {

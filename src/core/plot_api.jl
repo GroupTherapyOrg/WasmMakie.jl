@@ -8,6 +8,49 @@ function _tightlimits!(ax::Axis)
     return nothing
 end
 
+# Makie's public limit mutators. `nothing` means that side remains automatic;
+# NaN is the static core's concrete, Wasm-safe representation of that state.
+_limit_value(x::Real) = Float64(x)
+_limit_value(::Nothing) = NaN
+
+function xlims!(ax::Axis, low::Union{Nothing,Real}=nothing,
+                high::Union{Nothing,Real}=nothing)
+    ax.xmin = _limit_value(low)
+    ax.xmax = _limit_value(high)
+    return nothing
+end
+xlims!(ax::Axis, lims::Tuple{Union{Nothing,Real},Union{Nothing,Real}}) =
+    xlims!(ax, lims[1], lims[2])
+
+function ylims!(ax::Axis, low::Union{Nothing,Real}=nothing,
+                high::Union{Nothing,Real}=nothing)
+    ax.ymin = _limit_value(low)
+    ax.ymax = _limit_value(high)
+    return nothing
+end
+ylims!(ax::Axis, lims::Tuple{Union{Nothing,Real},Union{Nothing,Real}}) =
+    ylims!(ax, lims[1], lims[2])
+
+function limits!(ax::Axis,
+                 xlims::Tuple{Union{Nothing,Real},Union{Nothing,Real}},
+                 ylims::Tuple{Union{Nothing,Real},Union{Nothing,Real}})
+    WasmMakie.xlims!(ax, xlims)
+    WasmMakie.ylims!(ax, ylims)
+    return nothing
+end
+function limits!(ax::Axis, x1::Union{Nothing,Real}, x2::Union{Nothing,Real},
+                 y1::Union{Nothing,Real}, y2::Union{Nothing,Real})
+    WasmMakie.xlims!(ax, x1, x2)
+    WasmMakie.ylims!(ax, y1, y2)
+    return nothing
+end
+
+function autolimits!(ax::Axis)
+    ax.xmin = NaN; ax.xmax = NaN
+    ax.ymin = NaN; ax.ymax = NaN
+    return nothing
+end
+
 # next color in the Wong cycle for this axis (Makie's per-axis plot cycling)
 _next_cycle_color(ax::Axis) = cycle_color(length(ax.plot_order) + 1)
 
@@ -675,6 +718,32 @@ function _push_poly!(ax::Axis, xs::Vector{Float64}, ys::Vector{Float64},
     push!(ax.polys, PolyPlot(Int64[1], xs, ys, color, strokecolor, strokewidth, label))
     _push_plot!(ax, PLOT_POLY, Int64(length(ax.polys)))
     return ax.polys[end]
+end
+
+"""
+    poly!(ax, points; color = <cycle>, strokecolor = :black, strokewidth = 1)
+
+Add one polygon ring from Makie-compatible 2-tuples. The visible public recipe
+uses the same `PolyPlot` and renderer already shared by pie, violin, and boxplot.
+"""
+function poly!(ax::Axis, points::AbstractVector{<:Tuple{<:Real,<:Real}};
+               color=nothing, strokecolor=:black, strokewidth::Real=1.0,
+               label::String="")
+    xs = Float64[]; ys = Float64[]
+    for p in points
+        push!(xs, Float64(p[1])); push!(ys, Float64(p[2]))
+    end
+    c = color === nothing ? _next_cycle_color(ax) : _color(color)
+    return _push_poly!(ax, xs, ys, c, _color(strokecolor),
+                       Float64(strokewidth), label)
+end
+
+function poly!(ax::Axis, x::AbstractVector{<:Real}, y::AbstractVector{<:Real};
+               color=nothing, strokecolor=:black, strokewidth::Real=1.0,
+               label::String="")
+    c = color === nothing ? _next_cycle_color(ax) : _color(color)
+    return _push_poly!(ax, _f64vec(x), _f64vec(y), c, _color(strokecolor),
+                       Float64(strokewidth), label)
 end
 
 """

@@ -28,10 +28,13 @@ const mockCtx = new Proxy({}, {
   },
   set() { return true; },
 });
-globalThis.OffscreenCanvas = class { constructor(w, h) { } getContext() { return mockCtx; } };
+globalThis.OffscreenCanvas = class {
+  constructor(w, h) { this.width = w; this.height = h; }
+  getContext() { return mockCtx; }
+};
 
-const factory = new Function(glueSrc + '\nreturn canvas2d_imports;')();
-const imports = factory(mockCtx);
+const api = new Function(glueSrc + '\nreturn {canvas2d_imports,canvas2d_create_back_buffer,canvas2d_present_frame,canvas2d_frame_presenter};')();
+const imports = api.canvas2d_imports(mockCtx);
 
 let failures = 0;
 for (const spec of specs) {
@@ -45,4 +48,20 @@ for (const spec of specs) {
   if (!wantBig && typeof out !== 'number') { console.error('RET KIND: ' + spec.name + ' expected number, got ' + typeof out); failures++; }
 }
 if (failures > 0) { console.error(failures + ' failures'); process.exit(1); }
+
+// The presenter owns a detached buffer, coalesces requests to one animation
+// frame, and preserves the visible canvas object.
+const raf = [];
+globalThis.requestAnimationFrame = (f) => { raf.push(f); return raf.length; };
+const frontCtx = new Proxy({}, { get: (_, p) => p === 'canvas' ? front : () => {}, set: () => true });
+const front = { width: 640, height: 480, dataset: {}, getContext: () => frontCtx };
+const presenter = api.canvas2d_frame_presenter(front);
+if (!(presenter.target instanceof OffscreenCanvas)) { console.error('presenter has no detached buffer'); process.exit(1); }
+presenter.present(); presenter.present(); presenter.present();
+if (raf.length !== 1) { console.error('presenter did not coalesce animation frame'); process.exit(1); }
+raf.shift()();
+if (front.dataset.wasmmakieFrame !== '3' || front.dataset.wasmmakieDone !== '1' ||
+    front.dataset.wasmmakiePresentation !== '1') {
+  console.error('presenter did not commit latest frame'); process.exit(1);
+}
 console.log('JS GLUE OK: ' + specs.length + ' ops callable with correct return kinds');
