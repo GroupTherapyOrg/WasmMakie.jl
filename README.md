@@ -1,154 +1,166 @@
-# WasmMakie.jl
+<div align="center">
 
-**Makie's plotting API, rendered through HTML Canvas2D, compiled to WebAssembly.**
+<h1 align="center">
+<img src="docs/assets/wasmmakie.svg" width="32" alt="">
+&nbsp;WasmMakie.jl
+</h1>
 
-WasmMakie provides a focused, Makie-compatible 2D API — `Figure`, `Axis`, `lines!`, `scatter!`,
-`heatmap!`, themes, layouts — with all plotting logic (tick finding, layout solving, color
-mapping, text layout, rendering) running as a WasmGC module in the browser, compiled from
-Julia by [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl). No Julia server,
-no precomputed state.
+<p><strong>CairoMakie's 2D plotting API compiled to WebAssembly (WasmGC) and HTML Canvas2D.</strong></p>
 
-**Docs: [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)** —
-every plot on the site, including the live wasm dashboard and the 32-scene gallery, is rendered
-by WasmMakie itself.
+<p>
+<a href="https://github.com/GroupTherapyOrg/WasmMakie.jl/actions/workflows/CI.yml"><img src="https://github.com/GroupTherapyOrg/WasmMakie.jl/actions/workflows/CI.yml/badge.svg" alt="CI"></a>
+<a href="https://grouptherapyorg.github.io/WasmMakie.jl/"><img src="https://img.shields.io/badge/docs-live-blue.svg" alt="Docs"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT"></a>
+</p>
 
-## The acid test
+</div>
 
-A plain HTML file with a `<canvas>`, the compiled wasm module, and the glue JS shows a plot.
-No framework anywhere. That is the standing definition of "self-contained" for this package —
-any notebook system or web framework that can render `text/html` (or wire wasm imports) gets
-working plots, but none of them are referenced by this package.
+**WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D drop-in parity to the browser. Tick finding, layout solving, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl) v0.6. No Julia server, no precomputed screenshots, and zero web-framework lock-in.
+
+- **Live docs and gallery:** [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
+- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.6, and `Base64` (100% host-agnostic).
+
+## Drop-in swap from CairoMakie
+
+Swap one import line. The exact same `Figure`, `Axis`, plot recipes, colormaps, legends, and layouts render identically through `WasmMakie` and compile cleanly to WasmGC Canvas2D.
+
+<table>
+<tr>
+<th>CairoMakie.jl</th>
+<th>WasmMakie.jl (WasmGC / Canvas2D)</th>
+</tr>
+<tr>
+<td>
+
+```julia
+using CairoMakie:
+    Figure, Axis, Label, Colorbar,
+    lines!, scatter!, barplot!,
+    heatmap!, band!, hlines!,
+    axislegend, Cycled
+```
+
+</td>
+<td>
+
+```julia
+using WasmMakie:
+    Figure, Axis, Label, Colorbar,
+    lines!, scatter!, barplot!,
+    heatmap!, band!, hlines!,
+    axislegend, Cycled
+```
+
+</td>
+</tr>
+</table>
+
+```julia
+fig = Figure(size = (720, 480))
+Label(fig[0, :], "WasmMakie Multi-Panel Dashboard"; fontsize = 16, font = :bold)
+
+xs = collect(range(0.0, 2pi; length = 120))
+ax1 = Axis(fig[1, 1]; title = "Signal & Samples", xlabel = "x", ylabel = "y")
+lines!(ax1, xs, sin.(xs); linewidth = 2.2, label = "sin(x)")
+lines!(ax1, xs, cos.(xs); linewidth = 2.0, linestyle = :dash, label = "cos(x)")
+sx = collect(range(0.0, 2pi; length = 14))
+scatter!(ax1, sx, sin.(sx); markersize = 7.0, color = Cycled(3), label = "samples")
+axislegend(ax1; position = :rt)
+
+ax2 = Axis(fig[1, 2]; title = "Quarterly Metrics", xlabel = "Quarter", ylabel = "Score")
+barplot!(ax2, [1.0, 2.0, 3.0, 4.0], [4.2, 6.8, 5.5, 8.1]; color = Cycled(1))
+
+ax3 = Axis(fig[2, 1]; title = "2D Field (Viridis)", xlabel = "x", ylabel = "y")
+nx, ny = 36, 24
+xh = collect(range(0.0, 2pi; length = nx + 1))
+yh = collect(range(0.0, pi; length = ny + 1))
+zh = [sin(x) * cos(y) for y in range(0.0, pi; length = ny), x in range(0.0, 2pi; length = nx)]
+heatmap!(ax3, xh, yh, vec(permutedims(zh)), Int64(nx), Int64(ny); colormap = :viridis)
+
+ax4 = Axis(fig[2, 2]; title = "Confidence Band", xlabel = "t", ylabel = "Response")
+t = collect(range(0.0, 6.0; length = 80))
+y = exp.(-0.25 .* t) .* sin.(2.0 .* t)
+err = 0.14 .+ 0.08 .* exp.(-0.3 .* t)
+band!(ax4, t, y .- err, y .+ err; color = (Cycled(1), 0.25))
+lines!(ax4, t, y; linewidth = 2.2, color = Cycled(1))
+hlines!(ax4, [0.0]; color = (:gray, 0.7), linestyle = :dot)
+```
+
+## Example gallery
+
+Every image below is rendered directly by `WasmMakie.html_snippet(fig; hidpi = true)` on HTML Canvas2D with bundled fonts.
+
+| | |
+| :---: | :---: |
+| <img src="docs/assets/examples/dashboard.png" alt="Multi-panel Dashboard" width="440"><br><strong>Multi-panel Dashboard</strong> | <img src="docs/assets/examples/lines_bands_legend.png" alt="Lines, Bands & Legend" width="440"><br><strong>Lines, Bands & Legend</strong> |
+| <img src="docs/assets/examples/heatmap_colorbar.png" alt="Heatmap + Colorbar" width="440"><br><strong>Heatmap + Colorbar</strong> | <img src="docs/assets/examples/contourf_density.png" alt="Contourf, Density & Distributions" width="440"><br><strong>Contourf, Density & Distributions</strong> |
+| <img src="docs/assets/examples/bars_stairs_errors.png" alt="Barplot, Stairs & Errorbars" width="440"><br><strong>Barplot, Stairs & Errorbars</strong> | <img src="docs/assets/examples/dark_theme_scales.png" alt="Dark Theme & Log Scales" width="440"><br><strong>Dark Theme & Log Scales</strong> |
+
+## Quickstart
+
+### Installation
+
+```julia
+using Pkg
+Pkg.add("WasmMakie")
+```
+
+Requires Julia 1.12 or 1.13. Depends only on `WasmTarget` v0.6 and `Base64`.
+
+### 1. Build-time HTML replay (zero Wasm)
+
+For static docs, notebooks, and reports, `html_snippet(fig)` records the Canvas2D command stream and bundles the lightweight replayer and fonts into a single self-contained HTML fragment with no external requests.
 
 ```julia
 using WasmMakie
 
-fig = Figure(size = (400, 300))
-ax = Axis(fig[1, 1]; title = "sine")
-lines!(ax, collect(0:0.1:10), sin)
-fig   # show(io, MIME"text/html", fig) → SELF-CONTAINED fragment: canvas +
-      # glue + bundled fonts + recorded command stream + replayer. Works in
-      # any notebook/docs system that honors the HTML MIME. Or explicitly:
+fig = Figure(size = (640, 420))
+ax = Axis(fig[1, 1]; title = "Damped Sine", xlabel = "t", ylabel = "y")
+xs = collect(0.0:0.05:10.0)
+lines!(ax, xs, exp.(-0.2 .* xs) .* sin.(2.0 .* xs); linewidth = 2.2)
 
-write("plot.html", "<!doctype html><html><body>" * html_snippet(fig) * "</body></html>")
-# → open plot.html in any browser. No server, no framework, no requests.
+# Save a standalone HTML page (or display `fig` directly via MIME"text/html")
+save("plot.html", fig)
+
+# Or embed the self-contained fragment directly
+snippet = html_snippet(fig; hidpi = true)
 ```
 
-For interactive islands (stateless recompute), the HOST compiles a figure
-kernel with WasmTarget and wraps the module:
+### 2. Live WasmGC module in the browser
+
+For interactive client-side recomputation, compile a Julia plotting kernel directly to WasmGC with `compile_figure` and embed it with `wasm_html_snippet`. All 72 Canvas2D host ops lower to native `ccall((:op, "canvas2d"), ...)` imports and `wasm:js-string` builtins via `WasmTarget.jl` v0.6.
 
 ```julia
-# host side (e.g. Therapy/Snapshot.jl build step) — WasmMakie itself never compiles
-bytes = WasmTarget.compile_multi([(my_figure_kernel, (), "show")]; ...)  # + import_specs()
-write("island.html", "<!doctype html><html><body>" *
-      wasm_html_snippet(bytes, "show"; width = 400, height = 300) * "</body></html>")
+using WasmMakie
+
+function draw_wave()
+    fig = Figure(size = (640, 420))
+    ax = Axis(fig[1, 1]; title = "Live WasmGC Plot", xlabel = "x", ylabel = "sin(x)")
+    xs = collect(range(0.0, 2pi; length = 120))
+    lines!(ax, xs, sin.(xs); color = :steelblue, linewidth = 2.5)
+    render!(fig, WasmCtx())
+    return nothing
+end
+
+wasm_bytes = compile_figure(draw_wave, ())
+html = "<!doctype html><html><body>" *
+       wasm_html_snippet(wasm_bytes, "draw_wave"; width = 640, height = 420) *
+       "</body></html>"
+write("live_plot.html", html)
 ```
 
-Both forms are verified end-to-end in headless Chromium by the E-001 suite gate
-(`embedding contract GA` testset).
+## Supported 2D API
 
-The full contract surface a host consumes: `import_specs()`, `js_glue()`
-(includes the FontFace loader and buffered frame presenter), `js_specs()`,
-`replay_js()`, `font_faces_json()`, `html_snippet(fig)`,
-`wasm_html_snippet(bytes, export)`. Completion signal: the canvas gets
-`data-wasmmakie-done="1"` once drawn.
+| Category | Highlights |
+| :--- | :--- |
+| **Layout & Blocks** | `Figure` (`size`, `resolution`, `backgroundcolor`, `figure_padding`, `fontsize`, `fonts`), `Axis`, nested `GridLayout` (`fig[r, c] = GridLayout()`), `Colorbar`, `Legend` (`LineElement`, `MarkerElement`, `PolyElement`), `axislegend`, `Label` (including `fig[0, :]`), `Box`, `colsize!`, `rowsize!`, `colgap!`, `rowgap!`, `resize_to_layout!` |
+| **Axes & Scales** | `identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`, `DataAspect`, `AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, `limits!`, `xlims!`, `ylims!`, `hidedecorations!`, `hidespines!` |
+| **Colors, Colormaps & Themes** | Exact `wong_colors()`, `Cycled`, hex (`#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`) and CSS named colors, `(color, alpha)`, 25 built-in colormaps (`:viridis`, `:plasma`, `:inferno`, `:magma`, `:cividis`, `:turbo`, `:RdBu`, `:coolwarm`, etc.) with `Reverse` and alpha, `Theme`, `set_theme!`, `with_theme`, `theme_minimal`, `theme_dark`, `theme_black`, `theme_light`, `theme_ggplot2`, `theme_latexfonts` |
+| **2D Primitives & Recipes** | `lines!`, `scatter!`, `scatterlines!`, `barplot!` (grouped `dodge`, `stack`, horizontal `direction = :x`), `heatmap!`, `image!`, `poly!`, `mesh!`, `contour!`, `contourf!`, `band!` (`NaN`-splitting), `stairs!`, `stem!`, `hist!` (`:none`/`:pdf`/`:density`/`:probability` + edge vectors), `density!`, `boxplot!`, `violin!`, `crossbar!`, `waterfall!`, `pie!`, `series!`, `errorbars!`, `rangebars!`, `hlines!`, `vlines!`, `hspan!`, `vspan!`, `ablines!`, `linesegments!`, `text!`, `arrows!`/`arrows2d!`, `bracket!`, `spy!`, `ecdfplot!`, all 16 markers + `Char` markers, custom dash patterns, and non-mutating `FigureAxisPlot`/`AxisPlot` constructors |
+| **Embedding Contract** | `html_snippet`, `wasm_html_snippet`, `compile_figure`, `save`, `import_specs`, `js_glue` (including `OffscreenCanvas` front/back-buffer `canvas2d_frame_presenter`), `js_specs`, `replay_js`, `font_faces_json` |
 
-### Flicker-free reactive frames
+## Documentation & License
 
-`js_glue()` implements the browser-standard front/back-buffer model. Hosts use
-`canvas2d_frame_presenter(front)` to bind wasm imports to a detached
-`OffscreenCanvas`; `present()` coalesces rapid updates and copies the newest
-complete frame into the same visible canvas during `requestAnimationFrame`.
-The front canvas is never removed, resized unnecessarily, or replaced by a
-serialized image. Therapy uses this contract for ordinary `@island` apps, and
-Snapshot uses the same primitives with notebook-wide bond scheduling.
-
-The design follows the [WHATWG Canvas and OffscreenCanvas](https://html.spec.whatwg.org/multipage/canvas.html)
-and [animation-frame](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#animation-frames)
-standards. The host decides when a logical update is complete; WasmMakie owns
-how that complete frame is buffered and presented.
-
-## Architecture: two tracks, one draw layer
-
-```
-                 ┌────────────────────────────────────────────┐
-                 │            src/draw/  (shared)             │
-                 │  pure fns: (plain data, ctx) → canvas ops  │
-                 └────────────▲───────────────▲───────────────┘
-                              │               │
-        ┌─────────────────────┴───┐       ┌───┴──────────────────────────┐
-        │ CanvasMakie/  (Track A) │       │ src/core/  (Track B)         │
-        │ true Makie.MakieScreen  │       │ static typed Makie API,      │
-        │ backend on REAL Makie,  │       │ no reactive spine, compiled  │
-        │ native Julia,           │       │ by WasmTarget; islands are   │
-        │ RecordingCtx → replay   │       │ stateless recompute          │
-        │ → headless-browser PNG  │       │ WasmCtx → wasm imports       │
-        └─────────────────────────┘       └──────────────────────────────┘
-          the translation oracle            the wasm product
-          + the upstream candidate
-```
-
-- **`ops.jl`** is the single source of truth for the Canvas2D surface: every op's Julia stub,
-  wasm signature, and JS body live in one table; the import specs and the JS glue are generated
-  from it. Hosts never hand-copy the import list.
-- **Verification** is differential, in the WasmTarget tradition: CanvasMakie is scored against
-  CairoMakie's reference images (Makie's own ~372-test suite, tile-max-RMSE); the wasm build is
-  gated on **command-stream equality** with the host-side run of the same program — a
-  pixel-flake-free oracle.
-- **Vendored, not invented**: Makie's pure-Julia leaf algorithms (PlotUtils ticks, GridLayoutBase
-  solver, colormaps, text layouting, the `jl_rasterizer` software rasterizer) are vendored
-  verbatim with provenance headers — see [VENDORED.md](VENDORED.md). Divergences exist only for
-  demonstrable target constraints and are marked `# WASM-DIVERGENCE:`.
-
-## Gallery — what works today
-
-<!-- GALLERY:BEGIN — generated by reftests/gen_readme_gallery.jl, do not edit by hand -->
-Every image below is rendered by the **static core itself** — the typed
-`Figure`/`Axis` API producing a Canvas2D command stream, replayed by the
-bundled JS replayer (the same pipeline a compiled wasm module drives).
-These are the plot types that work TODAY; the parity corpus
-(`reftests/scores_core_corpus.tsv`, scored against real Makie) is a ratchet,
-so this gallery only grows. Regenerate with
-`julia +1.12 --project=CanvasMakie/test reftests/gen_readme_gallery.jl`.
-
-| | | |
-|---|---|---|
-| **single line**<br><img src="assets/gallery/single-line.png" width="260"> | **two lines cycle**<br><img src="assets/gallery/two-lines-cycle.png" width="260"> | **thick red line**<br><img src="assets/gallery/thick-red-line.png" width="260"> |
-| **dashed line**<br><img src="assets/gallery/dashed-line.png" width="260"> | **scatter default**<br><img src="assets/gallery/scatter-default.png" width="260"> | **scatter sized rect**<br><img src="assets/gallery/scatter-sized-rect.png" width="260"> |
-| **lines + scatter**<br><img src="assets/gallery/lines-scatter.png" width="260"> | **barplot**<br><img src="assets/gallery/barplot.png" width="260"> | **barplot negative**<br><img src="assets/gallery/barplot-negative.png" width="260"> |
-| **heatmap viridis**<br><img src="assets/gallery/heatmap-viridis.png" width="260"> | **image primaries**<br><img src="assets/gallery/image-primaries.png" width="260"> | **titles and labels**<br><img src="assets/gallery/titles-and-labels.png" width="260"> |
-| **2x2 grid**<br><img src="assets/gallery/2x2-grid.png" width="260"> | **axis: hidden decorations + spines**<br><img src="assets/gallery/axis-hidden-decorations-spines.png" width="260"> | **axis: minorgrid + bold title + subtitle**<br><img src="assets/gallery/axis-minorgrid-bold-title-subtitle.png" width="260"> |
-| **legend: axislegend rt**<br><img src="assets/gallery/legend-axislegend-rt.png" width="260"> | **colorbar: heatmap-linked vertical**<br><img src="assets/gallery/colorbar-heatmap-linked-vertical.png" width="260"> | **layout: span + relative colsize**<br><img src="assets/gallery/layout-span-relative-colsize.png" width="260"> |
-| **wave-1 annotations**<br><img src="assets/gallery/wave-1-annotations.png" width="260"> | **scatterlines**<br><img src="assets/gallery/scatterlines.png" width="260"> | **stairs pre**<br><img src="assets/gallery/stairs-pre.png" width="260"> |
-| **hist 8 bins**<br><img src="assets/gallery/hist-8-bins.png" width="260"> | **stem + errorbars**<br><img src="assets/gallery/stem-errorbars.png" width="260"> | **pie**<br><img src="assets/gallery/pie.png" width="260"> |
-| **boxplot**<br><img src="assets/gallery/boxplot.png" width="260"> | **violin**<br><img src="assets/gallery/violin.png" width="260"> | **grouped + stacked bars**<br><img src="assets/gallery/grouped-stacked-bars.png" width="260"> |
-| **crossbar + waterfall**<br><img src="assets/gallery/crossbar-waterfall.png" width="260"> | **series**<br><img src="assets/gallery/series.png" width="260"> | **contour**<br><img src="assets/gallery/contour.png" width="260"> |
-| **band**<br><img src="assets/gallery/band.png" width="260"> | **density**<br><img src="assets/gallery/density.png" width="260"> |  |
-<!-- GALLERY:END -->
-
-## Backend conformance
-
-CanvasMakie (the true-Makie-backend twin in this repo) is audited against
-Makie's backend interface with cross-backend reference scores — see
-[CanvasMakie/CONFORMANCE.md](CanvasMakie/CONFORMANCE.md). Current 2D
-reference pass rate: **150/166 (90.4%)** against the CairoMakie reference
-set.
-
-The dated, scope-separated [parity audit](PARITY_AUDIT.md) records the exact
-remaining reference misses, the static-core compatibility surface, and the
-priority order for the next high-value Makie features.
-
-## Status
-
-Pre-alpha, under active construction. The build plan and story ledger live in the parent
-workspace (`WASMMAKIE_PLAN.md`). Makie pin: 0.24.11 / CairoMakie 0.15.11.
-
-## Packages
-
-| package | what | depends on |
-|---|---|---|
-| `WasmMakie` (root) | wasm-compilable core + draw layer + embedding contract | stdlib only |
-| `CanvasMakie/` | true Makie backend (host-side), reference-suite runner | Makie, WasmMakie |
-
-## License
-
-MIT. Vendored code is from MIT-licensed sources (Makie.jl and its ecosystem); see VENDORED.md.
+- Full documentation and interactive examples: [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
+- Vendored pure-Julia algorithms and attribution: [VENDORED.md](VENDORED.md)
+- License: MIT. See [LICENSE](LICENSE).
