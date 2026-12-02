@@ -36,7 +36,7 @@
         throw new Error('replay: arity mismatch for "' + cmd.op + '": expected ' +
           kinds.length + ', got ' + cmd.args.length);
       }
-      const args = cmd.args.map((a, i) => (kinds[i] === 'I64' ? BigInt(a) : a));
+      const args = cmd.args.map((a, i) => (kinds[i] === 'I64' ? BigInt(a) : kinds[i] === 'EXTERNREF' ? String(a) : a));
       imports[cmd.op](...args);
     }
     return commands.length;

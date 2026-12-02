@@ -76,7 +76,13 @@ end
 #   (c) log10./abs./diff broadcast chain traps → explicit loop
 _round_digits(x::Float64, d::Int) = (s = 10.0^d; round(x * s) / s)
 
-function locateticks(vmin, vmax, n_ideal::Int, _integer::Bool = false, _min_n_ticks::Int = 2)
+function locateticks(
+    vmin,
+    vmax,
+    n_ideal::Int,
+    _integer::Bool = false,
+    _min_n_ticks::Int = 2,
+)
     @assert isfinite(vmin)
     @assert isfinite(vmax)
     @assert vmin != vmax
@@ -114,7 +120,7 @@ function locateticks(vmin, vmax, n_ideal::Int, _integer::Bool = false, _min_n_ti
         edge = EdgeInteger(step, offset)
         low = le(edge, _vmin - best_vmin)
         high = ge(edge, _vmax - best_vmin)
-        ticks = Float64[]  # WTGAP(284df332c70f): was (low:high) .* step .+ best_vmin
+        ticks = Float64[] # WTGAP(284df332c70f): was (low:high) .* step .+ best_vmin
         # WTGAP(e593fafe2f38): Float64 unit-range iteration traps in wasm; le/ge return
         # whole numbers by contract, so loop over Ints
         for ii in round(Int, low):round(Int, high)
@@ -136,7 +142,10 @@ function locateticks(vmin, vmax, n_ideal::Int, _integer::Bool = false, _min_n_ti
     for i in eachindex(ticks)
         ticks[i] += offset
     end
-    vals = filter(x -> vmin <= x <= vmax, ticks)
+    vals = Float64[]
+    for x in ticks
+        (vmin <= x <= vmax) && push!(vals, x)
+    end
 
     # WTGAP(2412608c2d5a): explicit loop replaces floor(Int, minimum(log10.(abs.(diff(vals)))))
     minlog = Inf
@@ -148,7 +157,7 @@ function locateticks(vmin, vmax, n_ideal::Int, _integer::Bool = false, _min_n_ti
     d = max(0, -exponent + 1)
     out = Vector{Float64}(undef, length(vals))
     for i in eachindex(vals)
-        out[i] = _round_digits(vals[i], d)  # WTGAP(adb7337104b3)
+        out[i] = _round_digits(vals[i], d) # WTGAP(adb7337104b3)
     end
     return out
 end

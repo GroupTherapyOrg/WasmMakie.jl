@@ -1,0 +1,4 @@
+assets/** linguist-vendored
+reftests/** linguist-vendored
+test/** linguist-vendored
+docs/** linguist-documentation

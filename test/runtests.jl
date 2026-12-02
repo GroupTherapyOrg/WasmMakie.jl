@@ -5,17 +5,19 @@ import Base64 as _B64check
 
 @testset "ops table (F-002)" begin
     ops = WasmMakie.CANVAS_OPS
-    @test length(ops) == 65
+    @test length(ops) == 72
     @test allunique([op.name for op in ops])
-    # Only Float64/Int64 cross the import boundary
+    # Only Float64, Int64, and WasmExternRef cross the WasmGC import boundary
     for op in ops
         @test op.ret in (Float64, Int64)
         for (_, T) in op.args
-            @test T in (Float64, Int64)
+            @test T in (Float64, Int64, WasmTarget.WasmExternRef)
         end
     end
 
-    # Stubs: generated, exported, callable, correct native return values
+    # Stubs: safe no-ops natively on host CPU, and overlaid to native ccall((:op, "canvas2d"), ...)
+    # in WasmTarget.METHOD_TABLE for WasmTarget v0.6 WasmGC compilation.
+    @test WasmMakie.WASMTARGET_V2 === true
     @test WasmMakie.canvas_begin_path() === Int64(0)
     @test WasmMakie.canvas_move_to(1.0, 2.0) === Int64(0)
     @test WasmMakie.canvas_arc(0.0, 0.0, 1.0, 0.0, 6.28, Int64(0)) === Int64(0)
@@ -23,10 +25,21 @@ import Base64 as _B64check
     @test WasmMakie.canvas_gradient_linear_new(0.0, 0.0, 1.0, 1.0) === Int64(0)
     @test WasmMakie.canvas_measure_text_buf_width() === 0.0
     @test WasmMakie.canvas_device_pixel_ratio() === 0.0
-    for op in ops  # every op has a generated stub with matching arity
+    for op in ops
+        # every op has a native stub + WasmTarget.METHOD_TABLE :foreigncall overlay
         f = getfield(WasmMakie, Symbol(:canvas_, op.name))
         @test length(methods(f)) == 1
         @test only(methods(f)).nargs == length(op.args) + 1
+        sig = Tuple{typeof(f), [T for (_, T) in op.args]...}
+        om = Base._methods_by_ftype(
+            sig,
+            WasmTarget.METHOD_TABLE,
+            1,
+            Base.get_world_counter(),
+        )
+        @test om !== nothing && !isempty(om)
+        ci = Base.uncompressed_ast(om[1].method)
+        @test any(s -> s isa Expr && s.head === :foreigncall, ci.code)
     end
 
     # import_specs: generated from the table, wasm types mapped correctly
@@ -39,12 +52,17 @@ import Base64 as _B64check
     @test ar.params == [:F64, :F64, :F64, :F64, :F64, :I64]
     mw = specs[findfirst(s -> s.name == "measure_text_buf_width", specs)]
     @test mw.ret == :F64 && isempty(mw.params)
+    ft = specs[findfirst(s -> s.name == "fill_text_str", specs)]
+    @test ft.params == [:EXTERNREF, :F64, :F64] && ft.ret == :I64
 
     # js_glue: every op present, structurally sound
     glue = js_glue()
     @test occursin("function canvas2d_imports(target)", glue)
     @test occursin("function canvas2d_create_back_buffer(width, height)", glue)
-    @test occursin("function canvas2d_present_frame(front, frame, width, height, token)", glue)
+    @test occursin(
+        "function canvas2d_present_frame(front, frame, width, height, token)",
+        glue,
+    )
     @test occursin("function canvas2d_frame_presenter(front)", glue)
     for op in ops
         @test occursin("$(op.name):", glue)
@@ -56,30 +74,38 @@ end
     dir = mktempdir()
     glue_path = joinpath(dir, "glue.js")
     write(glue_path, js_glue())
-    specs_json = "[" * join(
-        ["""{"name":"$(s.name)","params":[$(join(["\"$p\"" for p in s.params], ","))],"ret":"$(s.ret)"}"""
-         for s in import_specs()], ",") * "]"
+    specs_json = "[" *
+        join(
+            [
+                """{"name":"$(s.name)","params":[$(join(["\"$p\"" for p in s.params], ","))],"ret":"$(s.ret)"}"""
+                for s in import_specs()
+            ],
+            ",",
+        ) *
+        "]"
     specs_path = joinpath(dir, "specs.json")
     write(specs_path, specs_json)
     checker = joinpath(@__DIR__, "js_glue_check.js")
     out = read(`node $checker $glue_path $specs_path`, String)
-    @test occursin("JS GLUE OK: 65 ops", out)
+    @test occursin("JS GLUE OK: 72 ops", out)
 end
 
 @testset "ctx duality (F-003)" begin
-    # Every op has methods for both ctx types
+    # Every op has methods for both ctx types (WasmExternRef ops take String at the ctx layer)
     for op in WasmMakie.CANVAS_OPS
         f = getfield(WasmMakie, op.name)
-        sig_w = Tuple{WasmCtx, [T for (_, T) in op.args]...}
-        sig_r = Tuple{RecordingCtx, [T for (_, T) in op.args]...}
+        ctx_ts = [T === WasmTarget.WasmExternRef ? String : T for (_, T) in op.args]
+        sig_w = Tuple{WasmCtx, ctx_ts...}
+        sig_r = Tuple{RecordingCtx, ctx_ts...}
         @test hasmethod(f, sig_w)
         @test hasmethod(f, sig_r)
     end
 
-    # WasmCtx forwards to stubs (native no-ops with stub return values)
+    # WasmCtx is safe natively on host (returns 0 / 0.0, even for WasmExternRef string ops)
     w = WasmCtx()
     @test WasmMakie.move_to(w, 1.0, 2.0) === Int64(0)
     @test WasmMakie.measure_text_buf_width(w) === 0.0
+    @test WasmMakie.fill_text_str(w, "hello", 1.0, 2.0) === Int64(0)
 
     # A draw program, written once, runs against either ctx
     function program(ctx)
@@ -90,16 +116,18 @@ end
         WasmMakie.stroke(ctx)
         return nothing
     end
-    program(w)  # compiles & runs against WasmCtx
+    program(w) # runs safely natively AND compiles via WasmTarget.METHOD_TABLE
 
-    r1 = RecordingCtx(); program(r1)
+    r1 = RecordingCtx()
+    program(r1)
     @test length(r1.commands) == 5
     @test r1.commands[1] == Command(:begin_path, Float64[], Int64[])
     @test r1.commands[2] == Command(:move_to, [1.0, 2.0], Int64[])
     @test r1.commands[4] == Command(:set_line_dash4, [6.0, 4.0, 0.0, 0.0], Int64[2])
 
     # Command-stream equality: same program ⇒ equal; different ⇒ not
-    r2 = RecordingCtx(); program(r2)
+    r2 = RecordingCtx()
+    program(r2)
     @test r1.commands == r2.commands
     WasmMakie.line_to(r2, 9.0, 9.0)
     @test r1.commands != r2.commands
@@ -128,12 +156,16 @@ end
     WasmMakie.move_to(r5, 1.0, 2.5)
     WasmMakie.arc(r5, 0.0, 0.0, 5.0, 0.0, 3.14, Int64(1))
     json = to_json(r5)
-    @test json == "[{\"op\":\"move_to\",\"args\":[1.0,2.5]}," *
-                  "{\"op\":\"arc\",\"args\":[0.0,0.0,5.0,0.0,3.14,1]}]"
+    @test json ==
+        "[{\"op\":\"move_to\",\"args\":[1.0,2.5]}," *
+            "{\"op\":\"arc\",\"args\":[0.0,0.0,5.0,0.0,3.14,1]}]"
     @test_throws ArgumentError to_json([Command(:move_to, [NaN, 0.0], Int64[])])
 
     # JSON is parseable (node is the consumer)
-    parsed = read(`node -e "const a=JSON.parse(process.argv[1]);console.log(a.length)" $json`, String)
+    parsed = read(
+        `node -e "const a=JSON.parse(process.argv[1]);console.log(a.length)" $json`,
+        String,
+    )
     @test strip(parsed) == "2"
 end
 
@@ -142,8 +174,11 @@ end
     specs = WasmMakie.js_specs()
     @test occursin("\"arc\":[\"F64\",\"F64\",\"F64\",\"F64\",\"F64\",\"I64\"]", specs)
     @test occursin("\"begin_path\":[]", specs)
-    nops = read(`node -e "console.log(Object.keys(JSON.parse(process.argv[1])).length)" $specs`, String)
-    @test strip(nops) == "65"
+    nops = read(
+        `node -e "console.log(Object.keys(JSON.parse(process.argv[1])).length)" $specs`,
+        String,
+    )
+    @test strip(nops) == "72"
 
     # Record a program exercising every conversion class, then replay it
     # through the REAL glue in node and assert the resulting canvas calls.
@@ -155,8 +190,8 @@ end
     WasmMakie.set_line_cap(r, Int64(1))
     WasmMakie.set_font(r, Int64(0), 12.0, Int64(400), Int64(0))
     WasmMakie.text_buf_clear(r)
-    WasmMakie.text_buf_push(r, Int64(72))   # 'H'
-    WasmMakie.text_buf_push(r, Int64(105))  # 'i'
+    WasmMakie.text_buf_push(r, Int64(72))  # 'H'
+    WasmMakie.text_buf_push(r, Int64(105)) # 'i'
     WasmMakie.fill_text_buf(r, 10.0, 20.0)
     WasmMakie.img_buf_new(r, Int64(2), Int64(1))
     WasmMakie.img_buf_push_rgba(r, Int64(10), Int64(20), Int64(30), Int64(255))
@@ -177,9 +212,12 @@ end
     @test WasmMakie.gradient_linear_new(r9, 0.0, 0.0, 3.0, 0.0) === Int64(0)
 
     dir = mktempdir()
-    glue_path = joinpath(dir, "glue.js");     write(glue_path, js_glue())
-    specs_path = joinpath(dir, "specs.json"); write(specs_path, specs)
-    cmds_path = joinpath(dir, "commands.json"); write(cmds_path, to_json(r))
+    glue_path = joinpath(dir, "glue.js")
+    write(glue_path, js_glue())
+    specs_path = joinpath(dir, "specs.json")
+    write(specs_path, specs)
+    cmds_path = joinpath(dir, "commands.json")
+    write(cmds_path, to_json(r))
     replay_path = joinpath(dirname(@__DIR__), "assets", "replay.js")
     checker = joinpath(@__DIR__, "replay_check.js")
     out = read(`node $checker $glue_path $replay_path $specs_path $cmds_path`, String)
@@ -207,24 +245,26 @@ import PNGFiles
     # A black 30×30 quadrant in white → tile mean = √3·(900/3600) = √3/4
     b = white(60, 60)
     b[1:30, 1:30] .= RGBA{N0f8}(0, 0, 0, 1)
-    @test compare_images(white(60, 60), b) ≈ sqrt(3) / 4 atol = 1e-3
+    @test compare_images(white(60, 60), b) ≈ sqrt(3) / 4 atol = 1.0e-3
 
     # localized (max-tile) sensitivity: 90×90 → boundaries [0,45,90] → four
     # 45×45 tiles. ONE black pixel scores √3/2025 (its tile's mean), NOT the
     # global mean √3/8100
     c = white(90, 90)
     c[5, 5] = RGBA{N0f8}(0, 0, 0, 1)
-    @test compare_images(white(90, 90), c) ≈ sqrt(3) / 2025 atol = 1e-7
+    @test compare_images(white(90, 90), c) ≈ sqrt(3) / 2025 atol = 1.0e-7
     @test compare_images(white(90, 90), c) > sqrt(3) / 8100
 
     # file path round-trips through PNG encode/decode
     dir = mktempdir()
     PNGFiles.save(joinpath(dir, "a.png"), white(60, 60))
     PNGFiles.save(joinpath(dir, "b.png"), b)
-    @test compare_media(joinpath(dir, "a.png"), joinpath(dir, "b.png")) ≈ sqrt(3) / 4 atol = 1e-3
+    @test compare_media(joinpath(dir, "a.png"), joinpath(dir, "b.png")) ≈
+        sqrt(3) / 4 atol = 1.0e-3
 
     # score_directory: 1 pass + 1 fail + 1 missing + 1 new → rate 0.5
-    rec = mktempdir(); ref = mktempdir()
+    rec = mktempdir()
+    ref = mktempdir()
     PNGFiles.save(joinpath(rec, "same.png"), white(60, 60))
     PNGFiles.save(joinpath(ref, "same.png"), white(60, 60))
     PNGFiles.save(joinpath(rec, "diff.png"), white(60, 60))
@@ -242,7 +282,10 @@ import PNGFiles
     # the pinned reference tarball is fetchable (HEAD only — no download).
     # NUL is Windows' null device; curl -o /dev/null errors (write error 23) there.
     null_sink = Sys.iswindows() ? "NUL" : "/dev/null"
-    code = strip(read(`curl -sIL -o $null_sink -w "%{http_code}" $(RefScorer.refimages_url())`, String))
+    code = strip(read(
+        `curl -sIL -o $null_sink -w "%{http_code}" $(RefScorer.refimages_url())`,
+        String,
+    ))
     @test code == "200"
 end
 
@@ -251,15 +294,19 @@ end
     r = RecordingCtx()
     WasmMakie.set_fill_rgba(r, 255.0, 0.0, 0.0, 1.0)
     WasmMakie.fill_rect(r, 10.0, 10.0, 100.0, 50.0)
-    res = render_commands(to_json(r); width = 200, height = 100,
-                          probes = [(12, 12), (5, 5), (150, 80)])
+    res = render_commands(
+        to_json(r);
+        width = 200,
+        height = 100,
+        probes = [(12, 12), (5, 5), (150, 80)],
+    )
     if res === nothing
         @test_skip "playwright unavailable"
     else
         @test res.png[1:8] == UInt8[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         @test png_dims(res.png) == (200, 100)
-        @test res.pixels[(12, 12)] == (255, 0, 0, 255)   # inside the rect
-        @test res.pixels[(5, 5)] == (0, 0, 0, 0)         # outside: transparent
+        @test res.pixels[(12, 12)] == (255, 0, 0, 255) # inside the rect
+        @test res.pixels[(5, 5)] == (0, 0, 0, 0)       # outside: transparent
         @test res.pixels[(150, 80)] == (0, 0, 0, 0)
 
         # stroked thick line: midpoint is opaque black
@@ -273,7 +320,7 @@ end
         @test res2.pixels[(100, 50)] == (0, 0, 0, 255)
 
         # page errors propagate with the JS message
-        bad = "[{\"op\":\"begin_path\",\"args\":[1.0]}]"  # arity mismatch
+        bad = "[{\"op\":\"begin_path\",\"args\":[1.0]}]" # arity mismatch
         @test_throws Harness.PageError render_commands(bad)
     end
 end
@@ -289,8 +336,8 @@ function f007_probe()
     canvas_fill_rect(10.0, 10.0, 100.0, 50.0)
     canvas_set_font(Int64(0), 12.0, Int64(400), Int64(0))
     canvas_text_buf_clear()
-    canvas_text_buf_push(Int64(72))   # 'H'
-    canvas_text_buf_push(Int64(105))  # 'i'
+    canvas_text_buf_push(Int64(72))  # 'H'
+    canvas_text_buf_push(Int64(105)) # 'i'
     w = canvas_measure_text_buf_width()
     canvas_fill_text_buf(10.0, 80.0)
     canvas_fill_rect(0.0, 90.0, w, 5.0)
@@ -305,30 +352,37 @@ end
     bytes = compile_with_canvas(Any[(f007_probe, (), "f007_probe")])
     @test bytes isa Vector{UInt8}
     @test length(bytes) > 8
-    @test bytes[1:4] == UInt8[0x00, 0x61, 0x73, 0x6D]  # \0asm
+    @test bytes[1:4] == UInt8[0x00, 0x61, 0x73, 0x6D] # \0asm
 
     # node: value-returning import + byte crossing, against a logging ctx
     dir = mktempdir()
-    wasm_path = joinpath(dir, "probe.wasm"); write(wasm_path, bytes)
-    glue_path = joinpath(dir, "glue.js");    write(glue_path, js_glue())
+    wasm_path = joinpath(dir, "probe.wasm")
+    write(wasm_path, bytes)
+    glue_path = joinpath(dir, "glue.js")
+    write(glue_path, js_glue())
     checker = joinpath(@__DIR__, "wasm_e2e_check.js")
     out = read(`node $checker $wasm_path $glue_path f007_probe`, String)
     @test occursin("WASM E2E OK", out)
     @test occursin("result=42", out)
 
     # browser: the same module against a REAL canvas — pixels prove it
-    res = render_wasm(bytes, "f007_probe"; width = 200, height = 100,
-                      probes = [(12, 12), (150, 10), (151, 10), (2, 92), (199, 99)])
+    res = render_wasm(
+        bytes,
+        "f007_probe";
+        width = 200,
+        height = 100,
+        probes = [(12, 12), (150, 10), (151, 10), (2, 92), (199, 99)],
+    )
     if res === nothing
         @test_skip "playwright unavailable"
     else
-        @test res.pixels[(12, 12)] == (255, 0, 0, 255)   # red rect
-        @test res.pixels[(150, 10)] == (0, 255, 0, 255)  # image px 1: green
-        @test res.pixels[(151, 10)] == (0, 0, 255, 255)  # image px 2: blue
+        @test res.pixels[(12, 12)] == (255, 0, 0, 255)  # red rect
+        @test res.pixels[(150, 10)] == (0, 255, 0, 255) # image px 1: green
+        @test res.pixels[(151, 10)] == (0, 0, 255, 255) # image px 2: blue
         # the rect drawn with the REAL measured text width: its left edge is
         # opaque red (measureText('Hi') at 12px is comfortably > 2px wide)
         @test res.pixels[(2, 92)] == (255, 0, 0, 255)
-        @test res.pixels[(199, 99)] == (0, 0, 0, 0)      # untouched corner
+        @test res.pixels[(199, 99)] == (0, 0, 0, 0) # untouched corner
     end
 end
 
@@ -352,8 +406,8 @@ end
     @test length(fig.axes) == 1 && fig.axes[1] === ax
     @test ax.row == 1 && ax.col == 1
     @test ax.title == "T" && ax.xlabel == "x" && ax.ylabel == "y"
-    @test isnan(ax.xmin) && isnan(ax.ymax)        # automatic limits
-    @test ax.titlesize == 14.0 && ax.xlabelsize == 14.0  # titlesize @inherit(:fontsize)
+    @test isnan(ax.xmin) && isnan(ax.ymax)              # automatic limits
+    @test ax.titlesize == 14.0 && ax.xlabelsize == 14.0 # titlesize @inherit(:fontsize)
 
     Axis(fig[2, 2])
     @test WasmMakie.grid_extents(fig) == (2, 2)
@@ -387,18 +441,24 @@ end
     @test F([1234.5, 1235.0, 1236.7]) == ["1234.5", "1235.0", "1236.7"]
     @test F([-273.15, -100.0, 0.0]) == ["−273.15", "−100.00", "0.00"]
     @test F([1.0e6, 2.0e6]) == ["1000000", "2000000"]
-    @test F([0.0, 1.0e-9, 2.0e-9]) ==
-          ["0.000000000", "0.000000001", "0.000000002"]
+    @test F([0.0, 1.0e-9, 2.0e-9]) == ["0.000000000", "0.000000001", "0.000000002"]
 
     # auto: plain ranges → plain TickLabels
     auto1 = WasmMakie.format_ticks_auto([0.0, 5.0, 10.0])
-    @test auto1 == [WasmMakie.TickLabel("0", ""), WasmMakie.TickLabel("5", ""),
-                    WasmMakie.TickLabel("10", "")]
+    @test auto1 ==
+        [
+            WasmMakie.TickLabel("0", ""),
+            WasmMakie.TickLabel("5", ""),
+            WasmMakie.TickLabel("10", ""),
+        ]
     # auto: tiny spans → scientific (oracle: rich("1","×10",sup("−9")) etc.)
     auto2 = WasmMakie.format_ticks_auto([0.0, 1.0e-9, 2.0e-9])
-    @test auto2 == [WasmMakie.TickLabel("0", ""),
-                    WasmMakie.TickLabel("1×10", "−9"),
-                    WasmMakie.TickLabel("2×10", "−9")]
+    @test auto2 ==
+        [
+            WasmMakie.TickLabel("0", ""),
+            WasmMakie.TickLabel("1×10", "−9"),
+            WasmMakie.TickLabel("2×10", "−9"),
+        ]
     # mixed-precision scientific keeps aligned padding (upstream can_strip=false)
     auto3 = WasmMakie.format_ticks_auto([1.5e-7, 2.0e-7])
     @test auto3[1].sup == "−7" && auto3[2].sup == "−7"
@@ -420,22 +480,29 @@ end
     ]
     for (t, want) in oracle
         got = WasmMakie.colormap_color(t)
-        @test all(abs.(got .- want) .< 1e-7)  # Float64 lerp vs Makie's Float32
+        @test all(abs.(got .- want) .< 1.0e-7) # Float64 lerp vs Makie's Float32
     end
 
     # range-normalized variant clamps and maps
     @test WasmMakie.interpolated_getindex(WasmMakie.VIRIDIS, 5.0, 0.0, 10.0) ==
-          WasmMakie.colormap_color(0.5)
+        WasmMakie.colormap_color(0.5)
     @test WasmMakie.interpolated_getindex(WasmMakie.VIRIDIS, -3.0, 0.0, 10.0) ==
-          WasmMakie.colormap_color(0.0)
-    @test_throws ErrorException WasmMakie.interpolated_getindex(WasmMakie.VIRIDIS, 1.0, 2.0, 2.0)
+        WasmMakie.colormap_color(0.0)
+    @test_throws ErrorException WasmMakie.interpolated_getindex(
+        WasmMakie.VIRIDIS,
+        1.0,
+        2.0,
+        2.0,
+    )
     @test_throws ErrorException WasmMakie.interpolated_getindex(WasmMakie.VIRIDIS, NaN)
 end
 
 # C-005 kernel at top level so WasmTarget gets clean typed IR
 function geom_kernel_c005(x::Float64, y::Float64)::Float64
-    T = WasmMakie.mat4_mul(WasmMakie.mat4_viewport(640.0, 480.0),
-                           WasmMakie.mat4_translation_scale(0.1, 0.2, 0.0, 2.0, 2.0, 1.0))
+    T = WasmMakie.mat4_mul(
+        WasmMakie.mat4_viewport(640.0, 480.0),
+        WasmMakie.mat4_translation_scale(0.1, 0.2, 0.0, 2.0, 2.0, 1.0),
+    )
     p = WasmMakie.project_px(T, x, y)
     return p.x + p.y
 end
@@ -474,18 +541,21 @@ end
     # Bundle-size decisions belong to WT's production pipeline, not its raw
     # unoptimized/debug artifact (which intentionally retains closed-world type
     # metadata for diagnostics). The optimized bytes are also what hosts ship.
-    bytes = WasmTarget.compile(geom_kernel_c005, (Float64, Float64); optimize=true)
+    bytes = WasmTarget.compile(geom_kernel_c005, (Float64, Float64); optimize = true)
     @test length(bytes) > 8 && length(bytes) < 10_000
     dir = mktempdir()
     wasm_path = joinpath(dir, "geom.wasm")
     write(wasm_path, bytes)
     # pass the path as argv (not interpolated into the JS string literal): a
     # Windows path's backslashes would otherwise be mangled as JS escapes.
-    out = read(`node -e "
+    out = read(
+        `node -e "
       const fs = require('fs');
       WebAssembly.instantiate(fs.readFileSync(process.argv[1]), {Math:{pow:Math.pow}}).then(m => {
         console.log(m.instance.exports.geom_kernel_c005(0.25, -0.5));
-      });" $wasm_path`, String)
+      });" $wasm_path`,
+        String,
+    )
     @test parse(Float64, strip(out)) === native
 end
 
@@ -518,28 +588,34 @@ end
 
     # heatmap!: centers→edges conversion + edges passthrough
     h1 = heatmap!(ax, [1.0, 2.0], [10.0, 20.0], [1.0 2.0; 3.0 4.0])
-    @test h1.xs == [0.5, 1.5, 2.5]          # centers expanded to edges
+    @test h1.xs == [0.5, 1.5, 2.5] # centers expanded to edges
     @test h1.ys == [5.0, 15.0, 25.0]
     h2 = heatmap!(ax, [0, 1, 2], [0, 1, 2], [1.0 2.0; 3.0 4.0])
-    @test h2.xs == [0.0, 1.0, 2.0]          # already edges
+    @test h2.xs == [0.0, 1.0, 2.0] # already edges
     @test isnan(h2.colorrange_min)
 
     # image!: column-major flattening
-    px = [(1.0, 0.0, 0.0, 1.0) (0.0, 1.0, 0.0, 1.0);
-          (0.0, 0.0, 1.0, 1.0) (1.0, 1.0, 0.0, 1.0)]
+    px = [
+        (1.0, 0.0, 0.0, 1.0) (0.0, 1.0, 0.0, 1.0)
+        (0.0, 0.0, 1.0, 1.0) (1.0, 1.0, 0.0, 1.0)
+    ]
     i1 = image!(ax, (0, 10), (0, 20), px)
     @test i1.ni == 2 && i1.nj == 2
-    @test i1.pixels[1] == (1.0, 0.0, 0.0, 1.0)   # [1,1]
-    @test i1.pixels[2] == (0.0, 0.0, 1.0, 1.0)   # [2,1] (column-major)
+    @test i1.pixels[1] == (1.0, 0.0, 0.0, 1.0) # [1,1]
+    @test i1.pixels[2] == (0.0, 0.0, 1.0, 1.0) # [2,1] (column-major)
     @test WasmMakie.data_limits(i1) == (0.0, 10.0, 0.0, 20.0)
 
     # draw order tracks every call in sequence
-    @test ax.plot_order == [
-        (WasmMakie.PLOT_LINES, 1), (WasmMakie.PLOT_LINES, 2),
-        (WasmMakie.PLOT_SCATTER, 1), (WasmMakie.PLOT_BARPLOT, 1),
-        (WasmMakie.PLOT_HEATMAP, 1), (WasmMakie.PLOT_HEATMAP, 2),
-        (WasmMakie.PLOT_IMAGE, 1),
-    ]
+    @test ax.plot_order ==
+        [
+            (WasmMakie.PLOT_LINES, 1),
+            (WasmMakie.PLOT_LINES, 2),
+            (WasmMakie.PLOT_SCATTER, 1),
+            (WasmMakie.PLOT_BARPLOT, 1),
+            (WasmMakie.PLOT_HEATMAP, 1),
+            (WasmMakie.PLOT_HEATMAP, 2),
+            (WasmMakie.PLOT_IMAGE, 1),
+        ]
 
     # NaN-tolerant data limits
     l3 = lines!(ax, [1.0, NaN, 3.0], [5.0, NaN, 7.0])
@@ -566,7 +642,7 @@ end
     ax = Axis(fig[1, 1])
     lines!(ax, [1.0, 2.0, 3.0], [5.0, 9.0, 7.0])
     lims = WasmMakie.final_limits(ax)
-    @test all(abs.(lims .- (0.9, 3.1, 4.8, 9.2)) .< 1e-6)
+    @test all(abs.(lims .- (0.9, 3.1, 4.8, 9.2)) .< 1.0e-6)
     # empty axis → (0, 10, 0, 10)
     ax2 = Axis(Figure()[1, 1])
     @test WasmMakie.final_limits(ax2) == (0.0, 10.0, 0.0, 10.0)
@@ -577,7 +653,7 @@ end
     # user override wins per side
     ax.ymin = 0.0
     @test WasmMakie.final_limits(ax)[3] == 0.0
-    @test abs(WasmMakie.final_limits(ax)[4] - 9.2) < 1e-6
+    @test abs(WasmMakie.final_limits(ax)[4] - 9.2) < 1.0e-6
     ax.ymin = NaN
 
     # resolve_axis end-to-end
@@ -590,10 +666,10 @@ end
     # protrusions: EXACT Makie parity (T-005; oracle 2026-06-11: empty default
     # axis → yticks [0,5,10], labels 0/5/10, left 24.568, bottom 23.31)
     res2 = WasmMakie.resolve_axis(ax2)
-    @test res2.xticks == [0.0, 5.0, 10.0]               # Wilkinson, not locateticks
+    @test res2.xticks == [0.0, 5.0, 10.0] # Wilkinson, not locateticks
     @test [l.text for l in res2.xticklabels] == ["0", "5", "10"]
-    @test abs(res2.prot.b - 23.31) < 1e-9
-    @test abs(res2.prot.l - 24.568) < 1e-3              # Makie reports Float32
+    @test abs(res2.prot.b - 23.31) < 1.0e-9
+    @test abs(res2.prot.l - 24.568) < 1.0e-3 # Makie reports Float32
     @test res2.prot.t == 0.0 && res2.prot.r == 0.0
     # labels/title add protrusion
     ax4 = Axis(Figure()[1, 1]; title = "T", xlabel = "x", ylabel = "y")
@@ -603,22 +679,21 @@ end
     @test res4.prot.t > 0.0
 end
 
-
 @testset "axis decorations complete (L-001)" begin
     ax = Axis(Figure()[1, 1]; title = "T", subtitle = "S", xlabel = "x", ylabel = "y")
-    @test ax.titlesize == 14.0 && ax.subtitlesize == 14.0   # @inherit(:fontsize)
+    @test ax.titlesize == 14.0 && ax.subtitlesize == 14.0 # @inherit(:fontsize)
     @test ax.xgridvisible && !ax.xminorgridvisible && !ax.xminorticksvisible
 
     # subtitle adds top protrusion on top of the title block
     res = WasmMakie.resolve_axis(ax)
     axt = Axis(Figure()[1, 1]; title = "T", xlabel = "x", ylabel = "y")
     rest = WasmMakie.resolve_axis(axt)
-    @test res.prot.t ≈ rest.prot.t + 1.165 * 14.0   # subtitlegap 0
+    @test res.prot.t ≈ rest.prot.t + 1.165 * 14.0 # subtitlegap 0
 
     # hide functions flip the right flags and shrink protrusions
     hidedecorations!(ax)
     @test !ax.xlabelvisible && !ax.yticklabelsvisible && !ax.xgridvisible
-    @test ax.titlevisible    # title NOT hidden (Makie parity)
+    @test ax.titlevisible # title NOT hidden (Makie parity)
     resh = WasmMakie.resolve_axis(ax)
     @test resh.prot.b == 0.0 && resh.prot.l == 0.0
     hidespines!(ax, :t, :r)
@@ -635,14 +710,16 @@ end
     lines!(axh, [0.0, 1.0], [0.0, 1.0])
     hidedecorations!(axh)
     hidespines!(axh)
-    r = RecordingCtx(); render!(fig, r)
-    @test !any(c -> c.op === :fill_text_buf, r.commands)
+    r = RecordingCtx()
+    render!(fig, r)
+    @test !any(c -> c.op === :fill_text_str || c.op === :fill_text_buf, r.commands)
     # bold title op present when titled
     fig2 = Figure(size = (300, 200))
     ax4 = Axis(fig2[1, 1]; title = "T")
     ax4.xminorgridvisible = true
     lines!(ax4, [0.0, 1.0], [0.0, 1.0])
-    r2 = RecordingCtx(); render!(fig2, r2)
+    r2 = RecordingCtx()
+    render!(fig2, r2)
     @test any(c -> c.op === :set_font && c.iargs[2] == 700, r2.commands)
 end
 
@@ -651,27 +728,29 @@ end
     ax = Axis(fig[1, 1])
     lines!(ax, [0.0, 1.0], [0.0, 1.0]; label = "a")
     scatter!(ax, [0.5], [0.5]; label = "b")
-    barplot!(ax, [1.0], [1.0])           # unlabeled — excluded
+    barplot!(ax, [1.0], [1.0]) # unlabeled — excluded
     @test !ax.legend_active
     axislegend(ax; position = :lb, nbanks = 2)
     @test ax.legend_active && ax.legend_halign == 0 && ax.legend_valign == 0
     @test ax.legend_nbanks == 2
-    r = RecordingCtx(); render!(fig, r)
+    r = RecordingCtx()
+    render!(fig, r)
     # legend frame stroke + two label texts drawn after the plots
-    texts = count(c -> c.op === :fill_text_buf, r.commands)
-    @test texts >= 2   # tick labels + 2 legend labels
+    texts = count(c -> c.op === :fill_text_str || c.op === :fill_text_buf, r.commands)
+    @test texts >= 2 # tick labels + 2 legend labels
     # no labels -> no legend even when active
     fig2 = Figure(size = (300, 200))
     ax2 = Axis(fig2[1, 1])
     lines!(ax2, [0.0, 1.0], [0.0, 1.0])
     axislegend(ax2)
-    r2 = RecordingCtx(); render!(fig2, r2)
+    r2 = RecordingCtx()
+    render!(fig2, r2)
     rn = RecordingCtx()
     fig3 = Figure(size = (300, 200))
     ax3 = Axis(fig3[1, 1])
     lines!(ax3, [0.0, 1.0], [0.0, 1.0])
     render!(fig3, rn)
-    @test length(r2.commands) == length(rn.commands)   # legend was a no-op
+    @test length(r2.commands) == length(rn.commands) # legend was a no-op
 end
 
 @testset "Colorbar (L-003)" begin
@@ -679,7 +758,7 @@ end
     ax = Axis(fig[1, 1])
     hm = heatmap!(ax, [0, 1, 2, 3], [0, 1, 2], [1.0 4.0; 2.0 5.0; 3.0 6.0])
     cb = Colorbar(fig[1, 2], hm)
-    @test cb.lo == 1.0 && cb.hi == 6.0      # linked to heatmap data range
+    @test cb.lo == 1.0 && cb.hi == 6.0 # linked to heatmap data range
     @test cb.vertical
     @test length(fig.colorbars) == 1
     @test WasmMakie.grid_extents(fig) == (1, 2)
@@ -688,17 +767,19 @@ end
     Axis(fig2[1, 1])
     cb2 = Colorbar(fig2[1, 2]; limits = (0.0, 10.0), label = "level")
     p = WasmMakie._colorbar_protrusions(cb2)
-    @test p.r > 5.0   # ticks + labels + label space on the right
+    @test p.r > 5.0 # ticks + labels + label space on the right
     @test p.l == 0.0 && p.t == 0.0
     # stream: image strip + spine + ticks + label drawn
-    r = RecordingCtx(); render!(fig, r)
+    r = RecordingCtx()
+    render!(fig, r)
     @test any(c -> c.op === :img_buf_new, r.commands)
     @test any(c -> c.op === :draw_image_buf, r.commands)
     # horizontal variant renders too
     fig3 = Figure(size = (300, 200))
     Axis(fig3[2, 1])
     Colorbar(fig3[1, 1]; limits = (0.0, 1.0), vertical = false)
-    r3 = RecordingCtx(); render!(fig3, r3)
+    r3 = RecordingCtx()
+    render!(fig3, r3)
     @test any(c -> c.op === :img_buf_new, r3.commands)
 end
 
@@ -706,30 +787,34 @@ end
     fig = Figure(size = (400, 300))
     ax = Axis(fig[1, 1:2])
     @test ax.row == 1 && ax.col == 1 && ax.row2 == 1 && ax.col2 == 2
-    Axis(fig[2, 1]); Axis(fig[2, 2])
+    Axis(fig[2, 1])
+    Axis(fig[2, 2])
     @test WasmMakie.grid_extents(fig) == (2, 2)
     colsize!(fig, 1, Relative(0.3))
     rowsize!(fig, 2, 120)
     @test fig.colsizes[1].kind == WasmMakie.SIZE_RELATIVE
     @test fig.rowsizes[2].kind == WasmMakie.SIZE_FIXED && fig.rowsizes[2].value == 120.0
-    r = RecordingCtx(); render!(fig, r)
-    @test length(r.commands) > 100   # renders without error
+    r = RecordingCtx()
+    render!(fig, r)
+    @test length(r.commands) > 100 # renders without error
     # span rect really unions cells: the wide axis bg covers > half the width
     bg = nothing
     count_fr = 0
     for c in r.commands
         if c.op === :fill_rect
             count_fr += 1
-            count_fr == 2 && (bg = c)   # 1st = figure bg, 2nd = first axis bg
+            count_fr == 2 && (bg = c) # 1st = figure bg, 2nd = first axis bg
         end
     end
-    @test bg !== nothing && bg.fargs[3] > 200.0   # spans both columns of a 400w figure
+    @test bg !== nothing && bg.fargs[3] > 200.0 # spans both columns of a 400w figure
     # vertical span for colorbars
     fig2 = Figure(size = (300, 300))
-    Axis(fig2[1, 1]); Axis(fig2[2, 1])
+    Axis(fig2[1, 1])
+    Axis(fig2[2, 1])
     cb = Colorbar(fig2[1:2, 2]; limits = (0.0, 1.0))
     @test cb.row == 1 && cb.row2 == 2
-    r2 = RecordingCtx(); render!(fig2, r2)
+    r2 = RecordingCtx()
+    render!(fig2, r2)
     @test any(c -> c.op === :img_buf_new, r2.commands)
 end
 
@@ -752,19 +837,20 @@ end
     lines!(axh, [0.0, 1.0], [0.0, 1.0])
     hlines!(axh, [5.0])
     lims = WasmMakie.final_limits(axh)
-    @test lims[4] > 5.0          # y grew to include the hline
-    @test lims[2] < 1.1          # x untouched
+    @test lims[4] > 5.0 # y grew to include the hline
+    @test lims[2] < 1.1 # x untouched
     axa = Axis(Figure()[1, 1])
     lines!(axa, [0.0, 1.0], [0.0, 1.0])
     ablines!(axa, 100.0, 0.0)
-    @test WasmMakie.final_limits(axa)[4] < 1.1   # ablines ignored
+    @test WasmMakie.final_limits(axa)[4] < 1.1 # ablines ignored
     # scatterlines = lines + scatter sharing color
     axs = Axis(Figure()[1, 1])
     sl = scatterlines!(axs, [0.0, 1.0], [0.0, 1.0])
     @test length(axs.lines) == 1 && length(axs.scatters) == 1
     @test axs.lines[1].color == axs.scatters[1].color
     # render smoke
-    r = RecordingCtx(); render!(fig, r)
+    r = RecordingCtx()
+    render!(fig, r)
     @test length(r.commands) > 120
 end
 
@@ -780,14 +866,20 @@ end
     autolimits!(ax)
     @test WasmMakie.final_limits(ax) == (-0.5, 10.5, 0.9, 3.1)
 
-    p = poly!(ax, [(0.0, 0.0), (2.0, 0.0), (1.0, 3.0)];
-              color=:red, strokecolor=:blue, strokewidth=2)
+    p = poly!(
+        ax,
+        [(0.0, 0.0), (2.0, 0.0), (1.0, 3.0)];
+        color = :red,
+        strokecolor = :blue,
+        strokewidth = 2,
+    )
     @test p.xs == [0.0, 2.0, 1.0] && p.ys == [0.0, 0.0, 3.0]
     @test WasmMakie.data_limits(p) == (0.0, 2.0, 0.0, 3.0)
     @test p.strokewidth == 2.0
     p2 = poly!(ax, [3, 4, 3], [0, 1, 2])
     @test p2.xs == [3.0, 4.0, 3.0]
-    r = RecordingCtx(); render!(fig, r)
+    r = RecordingCtx()
+    render!(fig, r)
     @test any(c -> c.op === :fill_nonzero, r.commands)
 end
 
@@ -811,7 +903,7 @@ end
     @test hb.y == [1.0, 3.0, 0.0, 3.0, 1.0, 1.0, 0.0, 1.0]
     @test sum(hb.y) == 10.0
     @test hb.width ≈ (nextfloat(0.9) - 0.1) / 8
-    @test hb.color[4] == 0.8   # patchcolor cycle alpha
+    @test hb.color[4] == 0.8 # patchcolor cycle alpha
 
     # errorbars/rangebars are segment pairs
     axe = Axis(Figure()[1, 1])
@@ -849,19 +941,19 @@ end
 
     axb = Axis(Figure()[1, 1])
     boxplot!(axb, [1.0, 1, 1, 1, 1, 1], [1.0, 2, 3, 4, 5, 19])
-    @test length(axb.polys) == 1          # one box
-    @test length(axb.scatters) == 1       # 19 is an outlier (1.5 IQR fence)
+    @test length(axb.polys) == 1    # one box
+    @test length(axb.scatters) == 1 # 19 is an outlier (1.5 IQR fence)
     @test axb.scatters[1].y == [19.0]
-    @test length(axb.segments) == 1       # whiskers + median
+    @test length(axb.segments) == 1 # whiskers + median
     # box spans q25..q75 of [1..5,19]
     @test minimum(axb.polys[1].ys) == WasmMakie._quantile7([1.0, 2, 3, 4, 5, 19], 0.25)
 
     axv = Axis(Figure()[1, 1])
     violin!(axv, [1.0, 1, 1, 1, 1], [1.0, 2, 3, 4, 5])
     @test length(axv.polys) == 1
-    @test length(axv.polys[1].xs) == 400  # mirrored 200-point KDE
+    @test length(axv.polys[1].xs) == 400 # mirrored 200-point KDE
     # body is symmetric about the group center
-    @test abs((maximum(axv.polys[1].xs) - 1.0) - (1.0 - minimum(axv.polys[1].xs))) < 1e-9
+    @test abs((maximum(axv.polys[1].xs) - 1.0) - (1.0 - minimum(axv.polys[1].xs))) < 1.0e-9
 end
 
 @testset "grouped/stacked bars + crossbar + series + waterfall (R-003)" begin
@@ -899,12 +991,12 @@ end
     # marching squares on a known saddle: z = x*y on [-1,1]^2, level 0 →
     # the two axes are the isolines
     xs = Float64[-1.0, 0.0, 1.0]
-    z = Float64[1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0]  # x*y column-major
+    z = Float64[1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0] # x*y column-major
     lines = WasmMakie.contour_lines(xs, xs, z, Int64(3), Int64(3), 0.0)
     @test !isempty(lines)
     for line in lines
         for (px, py) in line
-            @test abs(px * py) < 1e-9   # all crossings sit on the axes
+            @test abs(px * py) < 1.0e-9 # all crossings sit on the axes
         end
     end
     # closed contour: radial bump, inner level traces a loop
@@ -916,7 +1008,7 @@ end
     end
     loops = WasmMakie.contour_lines(g, g, zr, Int64(n), Int64(n), 0.5)
     @test length(loops) == 1
-    @test loops[1][1] == loops[1][end]   # closed (loopback)
+    @test loops[1][1] == loops[1][end] # closed (loopback)
     # contourlevels: n interior levels
     ls = WasmMakie.contourlevels(0.0, 1.0, Int64(4))
     @test ls ≈ [0.2, 0.4, 0.6, 0.8]
@@ -933,24 +1025,35 @@ end
     bw = (zmax - zmin) / 10
     for v in hm.values
         rem = (v - zmin) / bw - 0.5
-        @test abs(rem - round(rem)) < 1e-9
+        @test abs(rem - round(rem)) < 1.0e-9
     end
 end
 
 @testset "mesh rasterizer + surface (R-005)" begin
     # analytic oracle: right triangle (1,1)-(9,1)-(1,9) into a 10×10 buffer
-    w = Int64(10); h = Int64(10)
+    w = Int64(10)
+    h = Int64(10)
     pix = fill((0.0, 0.0, 0.0, 0.0), 100)
     depth = fill(Inf, 100)
-    WasmMakie.rasterize_mesh!(pix, depth, w, h,
-        [1.0, 9.0, 1.0], [1.0, 1.0, 9.0], [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 1.0],
-        Int64[1, 2, 3])
-    @test pix[2 + 1 * 10][4] == 1.0          # (2,2) inside
-    @test pix[9 + 8 * 10][4] == 0.0          # (9,9) outside the hypotenuse
+    WasmMakie.rasterize_mesh!(
+        pix,
+        depth,
+        w,
+        h,
+        [1.0, 9.0, 1.0],
+        [1.0, 1.0, 9.0],
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 1.0, 1.0],
+        Int64[1, 2, 3],
+    )
+    @test pix[2 + 1 * 10][4] == 1.0 # (2,2) inside
+    @test pix[9 + 8 * 10][4] == 0.0 # (9,9) outside the hypotenuse
     # Gouraud: vertex corners carry their colors
-    @test pix[1 + 0 * 10][1] ≈ 1.0           # (1,1) red vertex
-    @test pix[9 + 0 * 10][2] ≈ 1.0           # (9,1) green vertex
+    @test pix[1 + 0 * 10][1] ≈ 1.0 # (1,1) red vertex
+    @test pix[9 + 0 * 10][2] ≈ 1.0 # (9,1) green vertex
     # barycentric interpolation sums to 1 → rgb sums to 1 inside
     c = pix[3 + 2 * 10]
     @test c[1] + c[2] + c[3] ≈ 1.0
@@ -958,21 +1061,39 @@ end
     # depth test: nearer (smaller z) triangle wins
     pix2 = fill((0.0, 0.0, 0.0, 0.0), 100)
     depth2 = fill(Inf, 100)
-    WasmMakie.rasterize_mesh!(pix2, depth2, w, h,
-        [1.0, 9.0, 1.0, 1.0, 9.0, 1.0], [1.0, 1.0, 9.0, 1.0, 1.0, 9.0],
+    WasmMakie.rasterize_mesh!(
+        pix2,
+        depth2,
+        w,
+        h,
+        [1.0, 9.0, 1.0, 1.0, 9.0, 1.0],
+        [1.0, 1.0, 9.0, 1.0, 1.0, 9.0],
         [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
-        [1.0, 1.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-        Int64[1, 2, 3, 4, 5, 6])
-    @test pix2[2 + 1 * 10][2] == 1.0         # green (z=0) in front of red (z=1)
+        [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        Int64[1, 2, 3, 4, 5, 6],
+    )
+    @test pix2[2 + 1 * 10][2] == 1.0 # green (z=0) in front of red (z=1)
 
     # winding-agnostic: CW face still fills
     pix3 = fill((0.0, 0.0, 0.0, 0.0), 100)
     depth3 = fill(Inf, 100)
-    WasmMakie.rasterize_mesh!(pix3, depth3, w, h,
-        [1.0, 1.0, 9.0], [1.0, 9.0, 1.0], [0.0, 0.0, 0.0],
-        [1.0, 1.0, 1.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0],
-        Int64[1, 2, 3])
+    WasmMakie.rasterize_mesh!(
+        pix3,
+        depth3,
+        w,
+        h,
+        [1.0, 1.0, 9.0],
+        [1.0, 9.0, 1.0],
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        Int64[1, 2, 3],
+    )
     @test pix3[2 + 1 * 10][1] == 1.0
 
     # recipes
@@ -984,23 +1105,28 @@ end
     xs = collect(0.0:0.5:2.0)
     sp = surface!(ax2, xs, xs, [sin(x) * cos(y) for x in xs, y in xs])
     @test length(sp.vx) == 25
-    @test length(sp.faces) == 2 * 16 * 3     # two triangles per cell
+    @test length(sp.faces) == 2 * 16 * 3 # two triangles per cell
     @test length(ax2.meshes) == 1
     @test meshscatter!(Axis(Figure()[1, 1]), [1.0], [2.0]) isa WasmMakie.ScatterPlot
 
     # browser: the Gouraud triangle draws real pixels
     fig = Figure(size = (200.0, 150.0))
     axb = Axis(fig[1, 1])
-    mesh!(axb, [0.0, 1.0, 0.5], [0.0, 0.0, 1.0], Int64[1, 2, 3];
-          color = [:red, :green, :blue])
-    r = RecordingCtx(); render!(fig, r)
-    res = render_commands(to_json(r); width = 200, height = 150,
-                          probes = [(100, 100)])
+    mesh!(
+        axb,
+        [0.0, 1.0, 0.5],
+        [0.0, 0.0, 1.0],
+        Int64[1, 2, 3];
+        color = [:red, :green, :blue],
+    )
+    r = RecordingCtx()
+    render!(fig, r)
+    res = render_commands(to_json(r); width = 200, height = 150, probes = [(100, 100)])
     if res === nothing
         @test_skip "playwright unavailable"
     else
         px = res.pixels[(100, 100)]
-        @test px[1] + px[2] + px[3] < 720   # inked (not white) near center
+        @test px[1] + px[2] + px[3] < 720 # inked (not white) near center
     end
 end
 
@@ -1017,12 +1143,12 @@ end
     fig = Figure(size = (200, 150))
     lines!(Axis(fig[1, 1]), [0.0, 1.0, 2.0], [0.0, 1.0, 0.5]; color = :red)
 
-    snip = html_snippet(fig; id = "c")   # render_page.mjs probes #c
+    snip = html_snippet(fig; id = "c") # render_page.mjs probes #c
     @test occursin("<canvas id=\"c\" width=\"200\" height=\"150\">", snip)
-    @test occursin("canvas2d_imports", snip)        # glue embedded
-    @test occursin("replayCommands", snip)          # replayer embedded
-    @test occursin("data:font/otf;base64,", snip)   # fonts embedded
-    @test !occursin("http://", snip) && !occursin("src=", snip)  # self-contained
+    @test occursin("canvas2d_imports", snip)                    # glue embedded
+    @test occursin("replayCommands", snip)                      # replayer embedded
+    @test occursin("data:font/otf;base64,", snip)               # fonts embedded
+    @test !occursin("http://", snip) && !occursin("src=", snip) # self-contained
     # auto ids are unique
     @test html_snippet(fig) != html_snippet(fig)
     # fonts can be omitted for hosts that load them once globally
@@ -1047,29 +1173,37 @@ end
     </script></body></html>
     """
     dir = mktempdir()
-    html_path = joinpath(dir, "static.html"); write(html_path, page(snip))
+    html_path = joinpath(dir, "static.html")
+    write(html_path, page(snip))
     png_path = joinpath(dir, "static.png")
     script = joinpath(dirname(@__DIR__), "assets", "render_page.mjs")
     out = IOBuffer()
-    proc = run(pipeline(ignorestatus(`node $script $html_path $png_path "[[5,5],[100,75]]"`); stdout = out))
+    proc = run(pipeline(
+        ignorestatus(`node $script $html_path $png_path "[[5,5],[100,75]]"`);
+        stdout = out,
+    ))
     if proc.exitcode == 2
         @test_skip "playwright unavailable"
     else
         sout = String(take!(out))
         @test proc.exitcode == 0
-        @test occursin("PROBE 5,5 = 255,255,255,255", sout)   # figure bg drawn
+        @test occursin("PROBE 5,5 = 255,255,255,255", sout) # figure bg drawn
     end
 
     # acid test 2 (WASM): host-compiled module + wasm_html_snippet — the
     # README plain-HTML example, verified end to end
-    bytes = compile_with_canvas(Any[(e001_show, (), "show")])
-    wsnip = wasm_html_snippet(bytes, "show"; width = 300, height = 200, id = "c")
+    bytes = compile_with_canvas(e001_show, ())
+    wsnip = wasm_html_snippet(bytes, "e001_show"; width = 300, height = 200, id = "c")
     @test occursin("WebAssembly.instantiate", wsnip)
     @test occursin("canvas id=\"c\"", wsnip)
-    html_path2 = joinpath(dir, "wasm.html"); write(html_path2, page(wsnip))
+    html_path2 = joinpath(dir, "wasm.html")
+    write(html_path2, page(wsnip))
     png_path2 = joinpath(dir, "wasm.png")
     out2 = IOBuffer()
-    proc2 = run(pipeline(ignorestatus(`node $script $html_path2 $png_path2 "[[5,5]]"`); stdout = out2))
+    proc2 = run(pipeline(
+        ignorestatus(`node $script $html_path2 $png_path2 "[[5,5]]"`);
+        stdout = out2,
+    ))
     if proc2.exitcode == 2
         @test_skip "playwright unavailable"
     else
@@ -1087,11 +1221,14 @@ end
     r = RecordingCtx()
     render!(fig, r)
     @test length(r.commands) > 100
-    @test r.commands[1].op === :set_fill_rgba       # background first
+    @test r.commands[1].op === :set_fill_rgba # background first
     @test r.commands[2].op === :fill_rect
-    @test any(c -> c.op === :fill_text_buf, r.commands)   # labels drawn
-    @test any(c -> c.op === :clip_nonzero, r.commands)    # plots clipped
-    @test count(c -> c.op === :arc, r.commands) == 2      # two scatter circles
+    @test any(
+        c -> c.op === :fill_text_str || c.op === :fill_text_buf,
+        r.commands,
+    )                                                  # labels drawn
+    @test any(c -> c.op === :clip_nonzero, r.commands) # plots clipped
+    @test count(c -> c.op === :arc, r.commands) == 2   # two scatter circles
 
     # determinism: identical streams across renders (the wasm-diff invariant)
     r2 = RecordingCtx()
@@ -1099,20 +1236,23 @@ end
     @test r.commands == r2.commands
 
     # browser pixels: first real WasmMakie-rendered figure
-    res = render_commands(to_json(r); width = 300, height = 200,
-                          probes = [(3, 3)])
+    res = render_commands(to_json(r); width = 300, height = 200, probes = [(3, 3)])
     if res === nothing
         @test_skip "playwright unavailable"
     else
-        @test res.pixels[(3, 3)] == (255, 255, 255, 255)  # figure bg
+        @test res.pixels[(3, 3)] == (255, 255, 255, 255) # figure bg
         img = res.png
         @test png_dims(img) == (300, 200)
         # decode-free色 checks via more probes
-        res2 = render_commands(to_json(r); width = 300, height = 200, probes = Tuple{Int,Int}[])
+        res2 = render_commands(
+            to_json(r);
+            width = 300,
+            height = 200,
+            probes = Tuple{Int, Int}[],
+        )
         @test res2 !== nothing
     end
 end
-
 
 # WTGAP probe (see draw/lines.jl): const-global empty Vector reference
 w001_const_global_probe() = Int64(length(WasmMakie.NO_DASH))
@@ -1122,47 +1262,113 @@ function w001_draw_program()
     ctx = WasmCtx()
     WasmMakie.set_fill_rgba(ctx, 255.0, 255.0, 255.0, 1.0)
     WasmMakie.fill_rect(ctx, 0.0, 0.0, 200.0, 150.0)
-    pts = NTuple{2,Float64}[(20.0, 100.0), (80.0, 40.0), (140.0, 90.0)]
-    WasmMakie.draw_lines!(ctx, pts, true, 0.0, 0.0, 1.0, 1.0, 6.0,
-                          Float64[], Int64(0), Int64(0), 10.0)
-    WasmMakie.draw_marker_circle!(ctx, 170.0, 40.0, 24.0, 0.0, 0.0, 24.0,
-                                  1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
-    WasmMakie.draw_poly_rect!(ctx, 20.0, 120.0, 60.0, 20.0,
-                              0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
-                              0.0, Float64[], Int64(0), Int64(0), 4.0)
-    pixels = NTuple{4,Float64}[(1.0, 0.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0)]
-    WasmMakie.draw_image_scaled!(ctx, pixels, Int64(2), Int64(1), 150.0, 140.0, 40.0, -20.0, false)
+    pts = NTuple{2, Float64}[(20.0, 100.0), (80.0, 40.0), (140.0, 90.0)]
+    WasmMakie.draw_lines!(
+        ctx,
+        pts,
+        true,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        6.0,
+        Float64[],
+        Int64(0),
+        Int64(0),
+        10.0,
+    )
+    WasmMakie.draw_marker_circle!(
+        ctx,
+        170.0,
+        40.0,
+        24.0,
+        0.0,
+        0.0,
+        24.0,
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+    )
+    WasmMakie.draw_poly_rect!(
+        ctx,
+        20.0,
+        120.0,
+        60.0,
+        20.0,
+        0.0,
+        0.5,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        Float64[],
+        Int64(0),
+        Int64(0),
+        4.0,
+    )
+    pixels = NTuple{4, Float64}[(1.0, 0.0, 1.0, 1.0), (0.0, 1.0, 1.0, 1.0)]
+    WasmMakie.draw_image_scaled!(
+        ctx,
+        pixels,
+        Int64(2),
+        Int64(1),
+        150.0,
+        140.0,
+        40.0,
+        -20.0,
+        false,
+    )
     return Int64(0)
 end
 
 @testset "draw layer compiles + draws in wasm (W-001)" begin
-    bytes = compile_with_canvas(Any[(w001_draw_program, (), "w001")])
+    bytes = compile_with_canvas(w001_draw_program, ())
     @test length(bytes) > 1000
-    res = render_wasm(bytes, "w001"; width = 200, height = 150,
-                      probes = [(3, 3), (40, 80), (170, 40), (50, 130), (155, 125), (185, 125)])
+    res = render_wasm(
+        bytes,
+        "w001_draw_program";
+        width = 200,
+        height = 150,
+        probes = [(3, 3), (40, 80), (170, 40), (50, 130), (155, 125), (185, 125)],
+    )
     if res === nothing
         @test_skip "playwright unavailable"
     else
-        @test res.pixels[(3, 3)] == (255, 255, 255, 255)      # background
-        @test res.pixels[(40, 80)] == (0, 0, 255, 255)        # blue polyline
-        @test res.pixels[(170, 40)] == (255, 0, 0, 255)       # circle marker
-        @test res.pixels[(50, 130)] == (0, 128, 0, 255)       # poly rect
-        @test res.pixels[(155, 125)] == (255, 0, 255, 255)    # image px 1
-        @test res.pixels[(185, 125)] == (0, 255, 255, 255)    # image px 2
+        @test res.pixels[(3, 3)] == (255, 255, 255, 255)   # background
+        @test res.pixels[(40, 80)] == (0, 0, 255, 255)     # blue polyline
+        @test res.pixels[(170, 40)] == (255, 0, 0, 255)    # circle marker
+        @test res.pixels[(50, 130)] == (0, 128, 0, 255)    # poly rect
+        @test res.pixels[(155, 125)] == (255, 0, 255, 255) # image px 1
+        @test res.pixels[(185, 125)] == (0, 255, 255, 255) # image px 2
     end
 
-    # WTGAP(ffd3d052c6a4) FIXED (WasmTarget v0.3.1): const-global empty
+    # WTGAP(ffd3d052c6a4) FIXED (WasmTarget v0.3.1+): const-global empty
     # Vector references now work compiled — pin the FIXED behavior
-    bytes2 = compile_with_canvas(Any[(w001_const_global_probe, (), "kcg")])
+    bytes2 = compile_with_canvas(w001_const_global_probe, ())
     trapped = try
-        render_wasm(bytes2, "kcg"; width = 20, height = 20, probes = [(2, 2)]) !== nothing
+        render_wasm(
+            bytes2,
+            "w001_const_global_probe";
+            width = 20,
+            height = 20,
+            probes = [(2, 2)],
+        ) !==
+            nothing
         false
     catch
         true
     end
-    @test !trapped  # the gap is fixed; a re-trap would be an upstream regression
+    @test !trapped # the gap is fixed; a re-trap would be an upstream regression
 end
-
 
 # W-002 kernel: the COMPLETE figure pipeline, compiled to wasm
 function w002_figure()
@@ -1183,18 +1389,21 @@ end
     host_json = to_json(r)
 
     # wasm-side stream (compiled module, instrumented glue, node)
-    bytes = compile_with_canvas(Any[(w002_figure, (), "w002")])
+    bytes = compile_with_canvas(w002_figure, ())
     @test length(bytes) > 100_000
     dir = mktempdir()
-    wasm_path = joinpath(dir, "w002.wasm"); write(wasm_path, bytes)
-    glue_path = joinpath(dir, "glue.js"); write(glue_path, js_glue())
+    wasm_path = joinpath(dir, "w002.wasm")
+    write(wasm_path, bytes)
+    glue_path = joinpath(dir, "glue.js")
+    write(glue_path, js_glue())
     checker = joinpath(@__DIR__, "wasm_stream_check.js")
-    wasm_json = strip(read(`node $checker $wasm_path $glue_path w002`, String))
+    wasm_json = strip(read(`node $checker $wasm_path $glue_path w002_figure`, String))
 
     # THE GATE: normalized streams must be EQUAL (wasm_diffpass)
-    norm(j) = mktempdir() do d                       # via a FILE: Linux caps a
-        f = joinpath(d, "s.json")                    # single argv at 128KB and
-        write(f, j)                                  # image/heatmap streams exceed it
+    norm(j) = mktempdir() do d
+        # via a FILE: Linux caps a
+        f = joinpath(d, "s.json") # single argv at 128KB and
+        write(f, j)               # image/heatmap streams exceed it
         # normalize_stream.js re-stringifies AND expands coalesced
         # img_buf_push_rgba_b64 runs to per-pixel ops (the wasm side records raw)
         strip(read(`node $(joinpath(@__DIR__, "normalize_stream.js")) $f`, String))
@@ -1202,7 +1411,7 @@ end
     @test norm(host_json) == norm(wasm_json)
 
     # and the module draws real pixels in the browser
-    res = render_wasm(bytes, "w002"; width = 300, height = 200, probes = [(3, 3)])
+    res = render_wasm(bytes, "w002_figure"; width = 300, height = 200, probes = [(3, 3)])
     if res === nothing
         @test_skip "playwright unavailable"
     else
@@ -1210,35 +1419,52 @@ end
     end
 end
 
-
 function w005_scatter()
-    fig = Figure(size = (300.0, 200.0)); ax = Axis(fig[1, 1])
+    fig = Figure(size = (300.0, 200.0))
+    ax = Axis(fig[1, 1])
     scatter!(ax, [0.0, 1.0, 2.0], [0.5, 1.5, 1.0]; markersize = 14.0, color = :red)
     scatter!(ax, [0.5, 1.5], [1.2, 0.8]; marker = :rect, markersize = 10.0)
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_bar()
     fig = Figure(size = (300.0, 200.0))
     ax = Axis(fig[1, 1])
     barplot!(ax, [1.0, 2.0, 3.0], [2.0, -1.0, 3.0]; color = :orange)
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 # WTGAP(3aaa51b9a688, a9bf645b1003): heatmap/image kernels use the flat-vector
 # overloads — Matrix construction fails wasm validation / traps.
 function w005_heatmap()
     fig = Figure(size = (300.0, 200.0))
     ax = Axis(fig[1, 1])
-    heatmap!(ax, [0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0],
-             [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Int64(3), Int64(2))
-    render!(fig, WasmCtx()); return Int64(0)
+    heatmap!(
+        ax,
+        [0.0, 1.0, 2.0, 3.0],
+        [0.0, 1.0, 2.0],
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        Int64(3),
+        Int64(2),
+    )
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_image()
     fig = Figure(size = (300.0, 200.0))
     ax = Axis(fig[1, 1])
-    px = NTuple{4,Float64}[(1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0),
-                           (0.0, 1.0, 0.0, 1.0), (1.0, 1.0, 0.0, 1.0)]
+    px = NTuple{
+        4,
+        Float64,
+    }[
+        (1.0, 0.0, 0.0, 1.0),
+        (0.0, 0.0, 1.0, 1.0),
+        (0.0, 1.0, 0.0, 1.0),
+        (1.0, 1.0, 0.0, 1.0),
+    ]
     image!(ax, (0.0, 2.0), (0.0, 2.0), px, Int64(2), Int64(2); interpolate = false)
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_legend()
     fig = Figure(size = (300.0, 200.0))
@@ -1246,15 +1472,23 @@ function w005_legend()
     lines!(ax, [0.0, 1.0, 2.0], [0.5, 1.5, 1.0]; label = "one")
     scatter!(ax, [0.5, 1.5], [1.2, 0.8]; label = "two", color = :red, markersize = 10.0)
     axislegend(ax)
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_colorbar()
     fig = Figure(size = (300.0, 200.0))
     ax = Axis(fig[1, 1])
-    hm = heatmap!(ax, [0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0],
-                  [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Int64(3), Int64(2))
+    hm = heatmap!(
+        ax,
+        [0.0, 1.0, 2.0, 3.0],
+        [0.0, 1.0, 2.0],
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        Int64(3),
+        Int64(2),
+    )
     Colorbar(fig[1, 2], hm)
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_annotations()
     fig = Figure(size = (300.0, 200.0))
@@ -1265,7 +1499,8 @@ function w005_annotations()
     hspan!(ax, 0.6, 0.8; color = (0.2, 0.4, 0.8, 0.3))
     ablines!(ax, 0.0, 0.7; color = :purple)
     linesegments!(ax, [0.2, 0.8, 1.2, 1.8], [1.4, 1.4, 0.2, 0.2])
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_stats()
     fig = Figure(size = (300.0, 200.0))
@@ -1275,7 +1510,8 @@ function w005_stats()
     errorbars!(ax, [0.5, 1.5], [0.5, 0.7], [0.1, 0.2]; color = :red)
     stem!(ax, [2.2, 2.6], [0.4, 0.9])
     density!(ax, [0.1, 0.2, 0.25, 0.3, 0.5, 0.55, 0.6, 0.9])
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_composites()
     fig = Figure(size = (300.0, 200.0))
@@ -1284,17 +1520,27 @@ function w005_composites()
     boxplot!(ax, [3.0, 3.0, 3.0, 3.0, 3.0], [0.2, 0.4, 0.5, 0.6, 0.9])
     violin!(ax, [4.0, 4.0, 4.0, 4.0, 4.0], [0.3, 0.4, 0.5, 0.6, 0.7])
     pie!(Axis(fig[1, 2]), [3.0, 2.0, 1.0])
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_groupedbars()
     fig = Figure(size = (300.0, 200.0))
-    barplot!(Axis(fig[1, 1]), [1.0, 1.0, 2.0, 2.0], [2.0, 3.0, 1.0, 2.0];
-             dodge = Int64[1, 2, 1, 2])
-    barplot!(Axis(fig[1, 2]), [1.0, 1.0, 2.0, 2.0], [2.0, 3.0, 1.0, 2.0];
-             stack = Int64[1, 2, 1, 2])
+    barplot!(
+        Axis(fig[1, 1]),
+        [1.0, 1.0, 2.0, 2.0],
+        [2.0, 3.0, 1.0, 2.0];
+        dodge = Int64[1, 2, 1, 2],
+    )
+    barplot!(
+        Axis(fig[1, 2]),
+        [1.0, 1.0, 2.0, 2.0],
+        [2.0, 3.0, 1.0, 2.0];
+        stack = Int64[1, 2, 1, 2],
+    )
     waterfall!(Axis(fig[2, 1]), [1.0, 2.0, 3.0], [2.0, -1.0, 3.0])
     crossbar!(Axis(fig[2, 2]), [1.0, 2.0], [2.0, 3.0], [1.0, 2.0], [3.0, 4.0])
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_contour()
     fig = Figure(size = (300.0, 200.0))
@@ -1307,140 +1553,307 @@ function w005_contour()
     end
     contour!(Axis(fig[1, 1]), xs, xs, z, Int64(9), Int64(9))
     contourf!(Axis(fig[1, 2]), xs, xs, z, Int64(9), Int64(9); upsample = 2)
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_mesh()
     fig = Figure(size = (200.0, 150.0))
     ax = Axis(fig[1, 1])
-    mesh!(ax, [0.0, 1.0, 0.5], [0.0, 0.0, 1.0], Int64[1, 2, 3];
-          color = [:red, :green, :blue])
-    render!(fig, WasmCtx()); return Int64(0)
+    mesh!(
+        ax,
+        [0.0, 1.0, 0.5],
+        [0.0, 0.0, 1.0],
+        Int64[1, 2, 3];
+        color = [:red, :green, :blue],
+    )
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_poly_limits()
     fig = Figure(size = (240.0, 180.0))
     ax = Axis(fig[1, 1])
-    poly!(ax, Float64[0.0, 2.0, 1.0], Float64[0.0, 0.0, 3.0];
-          color = :orange, strokecolor = :blue, strokewidth = 2.0)
+    poly!(
+        ax,
+        Float64[0.0, 2.0, 1.0],
+        Float64[0.0, 0.0, 3.0];
+        color = :orange,
+        strokecolor = :blue,
+        strokewidth = 2.0,
+    )
     limits!(ax, -1.0, 3.0, -0.5, 3.5)
-    render!(fig, WasmCtx()); return Int64(0)
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 function w005_grid()
     fig = Figure(size = (400.0, 300.0))
     lines!(Axis(fig[1, 1]), [0.0, 1.0, 2.0], [0.1, 0.7, 0.4])
     scatter!(Axis(fig[1, 2]), [0.0, 1.0, 2.0], [0.9, 0.2, 0.6])
     barplot!(Axis(fig[2, 1]), [1.0, 2.0, 3.0], [1.0, 2.0, 1.5])
-    heatmap!(Axis(fig[2, 2]), [0.0, 1.0, 2.0], [0.0, 1.0],
-             [1.0, 2.0], Int64(2), Int64(1))
-    render!(fig, WasmCtx()); return Int64(0)
+    heatmap!(Axis(fig[2, 2]), [0.0, 1.0, 2.0], [0.0, 1.0], [1.0, 2.0], Int64(2), Int64(1))
+    render!(fig, WasmCtx())
+    return Int64(0)
 end
 
 @testset "per-plot-type wasm differentials (W-005: scatter, bar, heatmap, image, grid)" begin
-    norm(j) = mktempdir() do d                       # via a FILE: Linux caps a
-        f = joinpath(d, "s.json")                    # single argv at 128KB and
-        write(f, j)                                  # image/heatmap streams exceed it
+    norm(j) = mktempdir() do d
+        # via a FILE: Linux caps a
+        f = joinpath(d, "s.json") # single argv at 128KB and
+        write(f, j)               # image/heatmap streams exceed it
         # normalize_stream.js re-stringifies AND expands coalesced
         # img_buf_push_rgba_b64 runs to per-pixel ops (the wasm side records raw)
         strip(read(`node $(joinpath(@__DIR__, "normalize_stream.js")) $f`, String))
     end
     checker = joinpath(@__DIR__, "wasm_stream_check.js")
     dir = mktempdir()
-    glue_path = joinpath(dir, "glue.js"); write(glue_path, js_glue())
+    glue_path = joinpath(dir, "glue.js")
+    write(glue_path, js_glue())
 
     for (name, kernel, size, builder) in [
-            ("scatter", w005_scatter, (300.0, 200.0), fig -> begin
-                ax = Axis(fig[1, 1])
-                scatter!(ax, [0.0, 1.0, 2.0], [0.5, 1.5, 1.0]; markersize = 14.0, color = :red)
-                scatter!(ax, [0.5, 1.5], [1.2, 0.8]; marker = :rect, markersize = 10.0)
-            end),
-            ("bar", w005_bar, (300.0, 200.0),
-             fig -> barplot!(Axis(fig[1, 1]), [1.0, 2.0, 3.0], [2.0, -1.0, 3.0]; color = :orange)),
-            ("heatmap", w005_heatmap, (300.0, 200.0),
-             fig -> heatmap!(Axis(fig[1, 1]), [0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0],
-                             [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Int64(3), Int64(2))),
-            ("image", w005_image, (300.0, 200.0), fig -> begin
-                px = NTuple{4,Float64}[(1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0),
-                                       (0.0, 1.0, 0.0, 1.0), (1.0, 1.0, 0.0, 1.0)]
-                image!(Axis(fig[1, 1]), (0.0, 2.0), (0.0, 2.0), px, Int64(2), Int64(2);
-                       interpolate = false)
-            end),
-            ("legend", w005_legend, (300.0, 200.0), fig -> begin
-                ax = Axis(fig[1, 1])
-                lines!(ax, [0.0, 1.0, 2.0], [0.5, 1.5, 1.0]; label = "one")
-                scatter!(ax, [0.5, 1.5], [1.2, 0.8]; label = "two", color = :red, markersize = 10.0)
-                axislegend(ax)
-            end),
-            ("colorbar", w005_colorbar, (300.0, 200.0), fig -> begin
-                hm = heatmap!(Axis(fig[1, 1]), [0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 2.0],
-                              [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], Int64(3), Int64(2))
-                Colorbar(fig[1, 2], hm)
-            end),
-            ("annotations", w005_annotations, (300.0, 200.0), fig -> begin
-                ax = Axis(fig[1, 1])
-                lines!(ax, [0.0, 1.0, 2.0], [0.5, 1.5, 1.0])
-                hlines!(ax, [1.0]; color = :red)
-                vlines!(ax, [0.5]; color = :green, linestyle = :dash)
-                hspan!(ax, 0.6, 0.8; color = (0.2, 0.4, 0.8, 0.3))
-                ablines!(ax, 0.0, 0.7; color = :purple)
-                linesegments!(ax, [0.2, 0.8, 1.2, 1.8], [1.4, 1.4, 0.2, 0.2])
-            end),
-            ("stats", w005_stats, (300.0, 200.0), fig -> begin
-                ax = Axis(fig[1, 1])
-                stairs!(ax, [0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.5, 0.8])
-                hist!(ax, [0.1, 0.2, 0.2, 0.3, 0.45, 0.5, 0.5, 0.55, 0.7, 0.9]; bins = 4)
-                errorbars!(ax, [0.5, 1.5], [0.5, 0.7], [0.1, 0.2]; color = :red)
-                stem!(ax, [2.2, 2.6], [0.4, 0.9])
-                density!(ax, [0.1, 0.2, 0.25, 0.3, 0.5, 0.55, 0.6, 0.9])
-            end),
-            ("composites", w005_composites, (300.0, 200.0), fig -> begin
-                ax = Axis(fig[1, 1])
-                band!(ax, [0.0, 1.0, 2.0], [0.1, 0.3, 0.2], [0.5, 0.8, 0.6])
-                boxplot!(ax, [3.0, 3.0, 3.0, 3.0, 3.0], [0.2, 0.4, 0.5, 0.6, 0.9])
-                violin!(ax, [4.0, 4.0, 4.0, 4.0, 4.0], [0.3, 0.4, 0.5, 0.6, 0.7])
-                pie!(Axis(fig[1, 2]), [3.0, 2.0, 1.0])
-            end),
-            ("groupedbars", w005_groupedbars, (300.0, 200.0), fig -> begin
-                barplot!(Axis(fig[1, 1]), [1.0, 1.0, 2.0, 2.0], [2.0, 3.0, 1.0, 2.0];
-                         dodge = Int64[1, 2, 1, 2])
-                barplot!(Axis(fig[1, 2]), [1.0, 1.0, 2.0, 2.0], [2.0, 3.0, 1.0, 2.0];
-                         stack = Int64[1, 2, 1, 2])
-                waterfall!(Axis(fig[2, 1]), [1.0, 2.0, 3.0], [2.0, -1.0, 3.0])
-                crossbar!(Axis(fig[2, 2]), [1.0, 2.0], [2.0, 3.0], [1.0, 2.0], [3.0, 4.0])
-            end),
-            ("contour", w005_contour, (300.0, 200.0), fig -> begin
-                xs = Float64[0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
-                z = Vector{Float64}(undef, 81)
-                for j in 1:9
-                    for i in 1:9
-                        z[i + (j - 1) * 9] = sin(3.0 * xs[i]) * cos(3.0 * xs[j])
+            (
+                "scatter",
+                w005_scatter,
+                (300.0, 200.0),
+                fig -> begin
+                    ax = Axis(fig[1, 1])
+                    scatter!(
+                        ax,
+                        [0.0, 1.0, 2.0],
+                        [0.5, 1.5, 1.0];
+                        markersize = 14.0,
+                        color = :red,
+                    )
+                    scatter!(ax, [0.5, 1.5], [1.2, 0.8]; marker = :rect, markersize = 10.0)
+                end,
+            ),
+            (
+                "bar",
+                w005_bar,
+                (300.0, 200.0),
+                fig -> barplot!(
+                    Axis(fig[1, 1]),
+                    [1.0, 2.0, 3.0],
+                    [2.0, -1.0, 3.0];
+                    color = :orange,
+                ),
+            ),
+            (
+                "heatmap",
+                w005_heatmap,
+                (300.0, 200.0),
+                fig -> heatmap!(
+                    Axis(fig[1, 1]),
+                    [0.0, 1.0, 2.0, 3.0],
+                    [0.0, 1.0, 2.0],
+                    [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                    Int64(3),
+                    Int64(2),
+                ),
+            ),
+            (
+                "image",
+                w005_image,
+                (300.0, 200.0),
+                fig -> begin
+                    px = NTuple{
+                        4,
+                        Float64,
+                    }[
+                        (1.0, 0.0, 0.0, 1.0),
+                        (0.0, 0.0, 1.0, 1.0),
+                        (0.0, 1.0, 0.0, 1.0),
+                        (1.0, 1.0, 0.0, 1.0),
+                    ]
+                    image!(
+                        Axis(fig[1, 1]),
+                        (0.0, 2.0),
+                        (0.0, 2.0),
+                        px,
+                        Int64(2),
+                        Int64(2);
+                        interpolate = false,
+                    )
+                end,
+            ),
+            (
+                "legend",
+                w005_legend,
+                (300.0, 200.0),
+                fig -> begin
+                    ax = Axis(fig[1, 1])
+                    lines!(ax, [0.0, 1.0, 2.0], [0.5, 1.5, 1.0]; label = "one")
+                    scatter!(
+                        ax,
+                        [0.5, 1.5],
+                        [1.2, 0.8];
+                        label = "two",
+                        color = :red,
+                        markersize = 10.0,
+                    )
+                    axislegend(ax)
+                end,
+            ),
+            (
+                "colorbar",
+                w005_colorbar,
+                (300.0, 200.0),
+                fig -> begin
+                    hm = heatmap!(
+                        Axis(fig[1, 1]),
+                        [0.0, 1.0, 2.0, 3.0],
+                        [0.0, 1.0, 2.0],
+                        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                        Int64(3),
+                        Int64(2),
+                    )
+                    Colorbar(fig[1, 2], hm)
+                end,
+            ),
+            (
+                "annotations",
+                w005_annotations,
+                (300.0, 200.0),
+                fig -> begin
+                    ax = Axis(fig[1, 1])
+                    lines!(ax, [0.0, 1.0, 2.0], [0.5, 1.5, 1.0])
+                    hlines!(ax, [1.0]; color = :red)
+                    vlines!(ax, [0.5]; color = :green, linestyle = :dash)
+                    hspan!(ax, 0.6, 0.8; color = (0.2, 0.4, 0.8, 0.3))
+                    ablines!(ax, 0.0, 0.7; color = :purple)
+                    linesegments!(ax, [0.2, 0.8, 1.2, 1.8], [1.4, 1.4, 0.2, 0.2])
+                end,
+            ),
+            (
+                "stats",
+                w005_stats,
+                (300.0, 200.0),
+                fig -> begin
+                    ax = Axis(fig[1, 1])
+                    stairs!(ax, [0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 0.5, 0.8])
+                    hist!(
+                        ax,
+                        [0.1, 0.2, 0.2, 0.3, 0.45, 0.5, 0.5, 0.55, 0.7, 0.9];
+                        bins = 4,
+                    )
+                    errorbars!(ax, [0.5, 1.5], [0.5, 0.7], [0.1, 0.2]; color = :red)
+                    stem!(ax, [2.2, 2.6], [0.4, 0.9])
+                    density!(ax, [0.1, 0.2, 0.25, 0.3, 0.5, 0.55, 0.6, 0.9])
+                end,
+            ),
+            (
+                "composites",
+                w005_composites,
+                (300.0, 200.0),
+                fig -> begin
+                    ax = Axis(fig[1, 1])
+                    band!(ax, [0.0, 1.0, 2.0], [0.1, 0.3, 0.2], [0.5, 0.8, 0.6])
+                    boxplot!(ax, [3.0, 3.0, 3.0, 3.0, 3.0], [0.2, 0.4, 0.5, 0.6, 0.9])
+                    violin!(ax, [4.0, 4.0, 4.0, 4.0, 4.0], [0.3, 0.4, 0.5, 0.6, 0.7])
+                    pie!(Axis(fig[1, 2]), [3.0, 2.0, 1.0])
+                end,
+            ),
+            (
+                "groupedbars",
+                w005_groupedbars,
+                (300.0, 200.0),
+                fig -> begin
+                    barplot!(
+                        Axis(fig[1, 1]),
+                        [1.0, 1.0, 2.0, 2.0],
+                        [2.0, 3.0, 1.0, 2.0];
+                        dodge = Int64[1, 2, 1, 2],
+                    )
+                    barplot!(
+                        Axis(fig[1, 2]),
+                        [1.0, 1.0, 2.0, 2.0],
+                        [2.0, 3.0, 1.0, 2.0];
+                        stack = Int64[1, 2, 1, 2],
+                    )
+                    waterfall!(Axis(fig[2, 1]), [1.0, 2.0, 3.0], [2.0, -1.0, 3.0])
+                    crossbar!(
+                        Axis(fig[2, 2]),
+                        [1.0, 2.0],
+                        [2.0, 3.0],
+                        [1.0, 2.0],
+                        [3.0, 4.0],
+                    )
+                end,
+            ),
+            (
+                "contour",
+                w005_contour,
+                (300.0, 200.0),
+                fig -> begin
+                    xs = Float64[0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+                    z = Vector{Float64}(undef, 81)
+                    for j in 1:9
+                        for i in 1:9
+                            z[i + (j - 1) * 9] = sin(3.0 * xs[i]) * cos(3.0 * xs[j])
+                        end
                     end
-                end
-                contour!(Axis(fig[1, 1]), xs, xs, z, Int64(9), Int64(9))
-                contourf!(Axis(fig[1, 2]), xs, xs, z, Int64(9), Int64(9); upsample = 2)
-            end),
-            ("mesh", w005_mesh, (200.0, 150.0), fig -> begin
-                ax = Axis(fig[1, 1])
-                mesh!(ax, [0.0, 1.0, 0.5], [0.0, 0.0, 1.0], Int64[1, 2, 3];
-                      color = [:red, :green, :blue])
-            end),
-            ("poly-limits", w005_poly_limits, (240.0, 180.0), fig -> begin
-                ax = Axis(fig[1, 1])
-                poly!(ax, [0.0, 2.0, 1.0], [0.0, 0.0, 3.0];
-                      color = :orange, strokecolor = :blue, strokewidth = 2.0)
-                limits!(ax, -1.0, 3.0, -0.5, 3.5)
-            end),
-            ("grid", w005_grid, (400.0, 300.0), fig -> begin
-                lines!(Axis(fig[1, 1]), [0.0, 1.0, 2.0], [0.1, 0.7, 0.4])
-                scatter!(Axis(fig[1, 2]), [0.0, 1.0, 2.0], [0.9, 0.2, 0.6])
-                barplot!(Axis(fig[2, 1]), [1.0, 2.0, 3.0], [1.0, 2.0, 1.5])
-                heatmap!(Axis(fig[2, 2]), [0.0, 1.0, 2.0], [0.0, 1.0],
-                         [1.0, 2.0], Int64(2), Int64(1))
-            end)]
+                    contour!(Axis(fig[1, 1]), xs, xs, z, Int64(9), Int64(9))
+                    contourf!(Axis(fig[1, 2]), xs, xs, z, Int64(9), Int64(9); upsample = 2)
+                end,
+            ),
+            (
+                "mesh",
+                w005_mesh,
+                (200.0, 150.0),
+                fig -> begin
+                    ax = Axis(fig[1, 1])
+                    mesh!(
+                        ax,
+                        [0.0, 1.0, 0.5],
+                        [0.0, 0.0, 1.0],
+                        Int64[1, 2, 3];
+                        color = [:red, :green, :blue],
+                    )
+                end,
+            ),
+            (
+                "poly-limits",
+                w005_poly_limits,
+                (240.0, 180.0),
+                fig -> begin
+                    ax = Axis(fig[1, 1])
+                    poly!(
+                        ax,
+                        [0.0, 2.0, 1.0],
+                        [0.0, 0.0, 3.0];
+                        color = :orange,
+                        strokecolor = :blue,
+                        strokewidth = 2.0,
+                    )
+                    limits!(ax, -1.0, 3.0, -0.5, 3.5)
+                end,
+            ),
+            (
+                "grid",
+                w005_grid,
+                (400.0, 300.0),
+                fig -> begin
+                    lines!(Axis(fig[1, 1]), [0.0, 1.0, 2.0], [0.1, 0.7, 0.4])
+                    scatter!(Axis(fig[1, 2]), [0.0, 1.0, 2.0], [0.9, 0.2, 0.6])
+                    barplot!(Axis(fig[2, 1]), [1.0, 2.0, 3.0], [1.0, 2.0, 1.5])
+                    heatmap!(
+                        Axis(fig[2, 2]),
+                        [0.0, 1.0, 2.0],
+                        [0.0, 1.0],
+                        [1.0, 2.0],
+                        Int64(2),
+                        Int64(1),
+                    )
+                end,
+            ),
+        ]
         fig = Figure(size = size)
         builder(fig)
-        r = RecordingCtx(); render!(fig, r)
-        bytes = compile_with_canvas(Any[(kernel, (), "k")])
-        wp = joinpath(dir, name * ".wasm"); write(wp, bytes)
-        wasm_json = strip(read(`node $checker $wp $glue_path k`, String))
+        r = RecordingCtx()
+        render!(fig, r)
+        export_name = string(nameof(kernel))
+        bytes = compile_with_canvas(kernel, (); optimize = false)
+        wp = joinpath(dir, name * ".wasm")
+        write(wp, bytes)
+        wasm_json = strip(read(`node $checker $wp $glue_path $export_name`, String))
         @test startswith(wasm_json, "[")
         @test norm(to_json(r)) == norm(wasm_json)
     end
@@ -1494,11 +1907,15 @@ end
     })();
     </script></body></html>
     """
-    html_path = joinpath(dir, "fontcheck.html"); write(html_path, html)
+    html_path = joinpath(dir, "fontcheck.html")
+    write(html_path, html)
     png_path = joinpath(dir, "out.png")
     script = joinpath(dirname(@__DIR__), "assets", "render_page.mjs")
     out = IOBuffer()
-    proc = run(pipeline(ignorestatus(`node $script $html_path $png_path "[[1,1]]"`); stdout = out))
+    proc = run(pipeline(
+        ignorestatus(`node $script $html_path $png_path "[[1,1]]"`);
+        stdout = out,
+    ))
     if proc.exitcode == 2
         @test_skip "playwright unavailable"
     else
@@ -1519,16 +1936,19 @@ end
         WasmMakie.text_buf_push(rctx, Int64(codepoint(c)))
     end
     WasmMakie.fill_text_buf(rctx, 10.0, 45.0)
-    res = render_commands(to_json(rctx); width = 120, height = 60,
-                          probes = [(3, 3)])
+    res = render_commands(to_json(rctx); width = 120, height = 60, probes = [(3, 3)])
     if res === nothing
         @test_skip "playwright unavailable"
     else
-        @test res.pixels[(3, 3)] == (255, 255, 255, 255)  # background untouched
+        @test res.pixels[(3, 3)] == (255, 255, 255, 255) # background untouched
         # decode the PNG row sweep is overkill — ink presence via probe grid
         inked = false
-        res2 = render_commands(to_json(rctx); width = 120, height = 60,
-                               probes = [(x, y) for x in 12:6:60 for y in 18:6:42])
+        res2 = render_commands(
+            to_json(rctx);
+            width = 120,
+            height = 60,
+            probes = [(x, y) for x in 12:6:60 for y in 18:6:42],
+        )
         for (_, px) in res2.pixels
             px[1] < 200 && (inked = true)
         end
@@ -1543,7 +1963,8 @@ function k_t002_cache()
     g1 = glyph_extent!(p, ctx, Int64(77), Int64(0), Int64(400), Int64(0))
     g2 = glyph_extent!(p, ctx, Int64(77), Int64(0), Int64(400), Int64(0))
     g3 = glyph_extent!(p, ctx, Int64(77), Int64(0), Int64(400), Int64(0))
-    return Int64(length(p.keys)) + Int64(round(1000.0 * (g1.hadvance + g2.hadvance + g3.hadvance)))
+    return Int64(length(p.keys)) +
+        Int64(round(1000.0 * (g1.hadvance + g2.hadvance + g3.hadvance)))
 end
 
 function k_t002_draw_measured()
@@ -1551,7 +1972,7 @@ function k_t002_draw_measured()
     WasmMakie.set_fill_rgba(ctx, 255.0, 255.0, 255.0, 1.0)
     WasmMakie.fill_rect(ctx, 0.0, 0.0, 120.0, 30.0)
     p = ExtentProvider()
-    g = glyph_extent!(p, ctx, Int64(77), Int64(0), Int64(400), Int64(0))  # 'M'
+    g = glyph_extent!(p, ctx, Int64(77), Int64(0), Int64(400), Int64(0)) # 'M'
     WasmMakie.set_fill_rgba(ctx, 255.0, 0.0, 0.0, 1.0)
     WasmMakie.fill_rect(ctx, 0.0, 0.0, g.hadvance * 64.0, 10.0)
     return Int64(0)
@@ -1581,13 +2002,17 @@ end
     @test length(r.commands) == 20
 
     # key packing is collision-free across the fields
-    ks = [WasmMakie._extent_key(cp, fam, wt, it)
-          for cp in Int64[65, 0x10FFFF], fam in Int64[0, 2],
-              wt in Int64[400, 700], it in Int64[0, 1]]
+    ks = [
+        WasmMakie._extent_key(cp, fam, wt, it)
+        for cp in Int64[65, 0x0010FFFF], fam in Int64[0, 2], wt in Int64[
+            400,
+            700,
+        ], it in Int64[0, 1]
+    ]
     @test allunique(ks)
 
     # derived helpers
-    cps = Int64[72, 105]  # "Hi"
+    cps = Int64[72, 105] # "Hi"
     adv = text_advance!(p, r, cps, 14.0, Int64(0), Int64(400), Int64(0))
     @test adv ≈ 2 * 0.55 * 14.0
     w, asc, desc = string_extent!(p, r, cps, 14.0, Int64(0), Int64(400), Int64(0))
@@ -1595,30 +2020,40 @@ end
 
     # compiled: the cache works in wasm — 3 lookups, ONE measure group in the
     # logged stream (stream-checker measureText returns 0s; cache size is 1)
-    bytes = compile_with_canvas(Any[(k_t002_cache, (), "k")])
+    bytes = compile_with_canvas(k_t002_cache, ())
     dir = mktempdir()
-    wp = joinpath(dir, "k.wasm"); write(wp, bytes)
-    gp = joinpath(dir, "glue.js"); write(gp, js_glue())
+    wp = joinpath(dir, "k.wasm")
+    write(wp, bytes)
+    gp = joinpath(dir, "glue.js")
+    write(gp, js_glue())
     checker = joinpath(@__DIR__, "wasm_stream_check.js")
-    stream_json = strip(read(`node $checker $wp $gp k`, String))
+    stream_json = strip(read(`node $checker $wp $gp k_t002_cache`, String))
     @test startswith(stream_json, "[")
-    counts = read(`node -e "
+    counts = read(
+        `node -e "
       const s = JSON.parse(process.argv[1]);
       const n = (op) => s.filter(c => c.op === op).length;
       console.log(n('set_font'), n('measure_text_buf_width'), n('measure_text_buf_left'));
-    " $stream_json`, String)
+    " $stream_json`,
+        String,
+    )
     @test strip(counts) == "1 1 1"
 
     # browser: a LIVE measureText value (loaded TeX Gyre face) flows through
     # the typed provider in wasm — red rect width == measured 'M' advance @64px
-    bytes2 = compile_with_canvas(Any[(k_t002_draw_measured, (), "k")])
-    res = render_wasm(bytes2, "k"; width = 120, height = 30,
-                      probes = [(10, 2), (40, 2), (60, 2), (110, 2)])
+    bytes2 = compile_with_canvas(k_t002_draw_measured, ())
+    res = render_wasm(
+        bytes2,
+        "k_t002_draw_measured";
+        width = 120,
+        height = 30,
+        probes = [(10, 2), (40, 2), (60, 2), (110, 2)],
+    )
     if res === nothing
         @test_skip "playwright unavailable"
     else
-        @test res.pixels[(10, 2)] == (255, 0, 0, 255)   # inside any plausible M
-        @test res.pixels[(40, 2)] == (255, 0, 0, 255)   # M advance ≥ ~45px @64
+        @test res.pixels[(10, 2)] == (255, 0, 0, 255)     # inside any plausible M
+        @test res.pixels[(40, 2)] == (255, 0, 0, 255)     # M advance ≥ ~45px @64
         @test res.pixels[(60, 2)] == (255, 255, 255, 255) # and ≤ ~58px
         @test res.pixels[(110, 2)] == (255, 255, 255, 255)
     end
@@ -1628,9 +2063,22 @@ end
 function k_t003_layout()
     p = ExtentProvider()
     ctx = WasmCtx()
-    cps = Int64[72, 105, 10, 87, 111, 114, 108, 100]  # "Hi\nWorld"
-    gc = glyph_collection!(p, ctx, cps, Int64(0), Int64(400), Int64(0),
-                           14.0, 0.5, -1.0, 1.0, -1.0, 0.0, 0.0)
+    cps = Int64[72, 105, 10, 87, 111, 114, 108, 100] # "Hi\nWorld"
+    gc = glyph_collection!(
+        p,
+        ctx,
+        cps,
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        14.0,
+        0.5,
+        -1.0,
+        1.0,
+        -1.0,
+        0.0,
+        0.0,
+    )
     return Int64(length(gc.glyphs))
 end
 
@@ -1643,67 +2091,167 @@ end
     s = 10.0
 
     # alignment resolution mirrors upstream halign2num/valign2num
-    @test halign2num(:left) == 0.0 && halign2num(:center) == 0.5 && halign2num(:right) == 1.0
-    @test valign2num(:top) == 1.0 && valign2num(:bottom) == 0.0 && valign2num(:baseline) == -1.0
+    @test halign2num(:left) == 0.0 &&
+        halign2num(:center) == 0.5 &&
+        halign2num(:right) == 1.0
+    @test valign2num(:top) == 1.0 &&
+        valign2num(:bottom) == 0.0 &&
+        valign2num(:baseline) == -1.0
     @test halign2num(0.25) == 0.25
 
     # single line, left/baseline: origins on the baseline anchor
-    gc = glyph_collection!(p, r, Int64[72, 105], Int64(0), Int64(400), Int64(0),
-                           s, 0.0, -1.0, 1.0, -1.0, 0.0, 0.0)
+    gc = glyph_collection!(
+        p,
+        r,
+        Int64[72, 105],
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        s,
+        0.0,
+        -1.0,
+        1.0,
+        -1.0,
+        0.0,
+        0.0,
+    )
     @test gc.glyphs == [72, 105]
     @test gc.origins_x ≈ [0.0, 5.5]
     @test gc.origins_y ≈ [0.0, 0.0]
 
     # right/bottom: shifted left by maxwidth, baseline raised by descender
-    gc = glyph_collection!(p, r, Int64[72, 105], Int64(0), Int64(400), Int64(0),
-                           s, 1.0, 0.0, 1.0, -1.0, 0.0, 0.0)
+    gc = glyph_collection!(
+        p,
+        r,
+        Int64[72, 105],
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        s,
+        1.0,
+        0.0,
+        1.0,
+        -1.0,
+        0.0,
+        0.0,
+    )
     @test gc.origins_x ≈ [-11.0, -5.5]
     @test gc.origins_y ≈ [2.5, 2.5]
 
     # two lines "A\nB", left/top: second baseline one lineheight down
-    gc = glyph_collection!(p, r, Int64[65, 10, 66], Int64(0), Int64(400), Int64(0),
-                           s, 0.0, 1.0, 1.0, -1.0, 0.0, 0.0)
+    gc = glyph_collection!(
+        p,
+        r,
+        Int64[65, 10, 66],
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        s,
+        0.0,
+        1.0,
+        1.0,
+        -1.0,
+        0.0,
+        0.0,
+    )
     @test gc.glyphs == [65, 10, 66]
     @test gc.origins_x ≈ [0.0, 5.5, 0.0]
     @test gc.origins_y ≈ [-9.0, -9.0, -20.5]
 
     # empty string
-    gc0 = glyph_collection!(p, r, Int64[], Int64(0), Int64(400), Int64(0),
-                            s, 0.0, -1.0, 1.0, -1.0, 0.0, 0.0)
+    gc0 = glyph_collection!(
+        p,
+        r,
+        Int64[],
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        s,
+        0.0,
+        -1.0,
+        1.0,
+        -1.0,
+        0.0,
+        0.0,
+    )
     @test isempty(gc0.glyphs) && isempty(gc0.origins_x)
 
     # rotation π/2 about the anchor: (x, y) → (−y, x)
-    gcr = glyph_collection!(p, r, Int64[72, 105], Int64(0), Int64(400), Int64(0),
-                            s, 0.0, -1.0, 1.0, -1.0, pi / 2, 0.0)
-    @test gcr.origins_x ≈ [0.0, 0.0] atol = 1e-12
+    gcr = glyph_collection!(
+        p,
+        r,
+        Int64[72, 105],
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        s,
+        0.0,
+        -1.0,
+        1.0,
+        -1.0,
+        pi / 2,
+        0.0,
+    )
+    @test gcr.origins_x ≈ [0.0, 0.0] atol = 1.0e-12
     @test gcr.origins_y ≈ [0.0, 5.5]
 
     # justification: two-line right-justified, left-aligned block
-    gcj = glyph_collection!(p, r, Int64[65, 66, 10, 67], Int64(0), Int64(400), Int64(0),
-                            s, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0)
+    gcj = glyph_collection!(
+        p,
+        r,
+        Int64[65, 66, 10, 67],
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        s,
+        0.0,
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+    )
     # line widths 11 ("AB") and 5.5 ("C"); C shifted right by 5.5
     @test gcj.origins_x ≈ [0.0, 5.5, 11.0, 5.5]
 
     # word wrap: "AB CD" at width 15 breaks the space into a newline
-    gcw = glyph_collection!(p, r, Int64[65, 66, 32, 67, 68], Int64(0), Int64(400), Int64(0),
-                            s, 0.0, 1.0, 1.0, -1.0, 0.0, 15.0)
-    @test gcw.glyphs == [65, 66, 10, 67, 68]   # space rewritten to \n
+    gcw = glyph_collection!(
+        p,
+        r,
+        Int64[65, 66, 32, 67, 68],
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        s,
+        0.0,
+        1.0,
+        1.0,
+        -1.0,
+        0.0,
+        15.0,
+    )
+    @test gcw.glyphs == [65, 66, 10, 67, 68] # space rewritten to \n
     @test gcw.origins_x ≈ [0.0, 5.5, 11.0, 0.0, 5.5]
     @test gcw.origins_y[4] ≈ gcw.origins_y[1] - 11.5
 
     # compiled: the full layouting runs in wasm (8 distinct glyphs = 8 cache
     # misses in the logged stream; no trap)
-    bytes = compile_with_canvas(Any[(k_t003_layout, (), "k")])
+    bytes = compile_with_canvas(k_t003_layout, ())
     dir = mktempdir()
-    wp = joinpath(dir, "k.wasm"); write(wp, bytes)
-    gp = joinpath(dir, "glue.js"); write(gp, js_glue())
+    wp = joinpath(dir, "k.wasm")
+    write(wp, bytes)
+    gp = joinpath(dir, "glue.js")
+    write(gp, js_glue())
     checker = joinpath(@__DIR__, "wasm_stream_check.js")
-    stream_json = strip(read(`node $checker $wp $gp k`, String))
+    stream_json = strip(read(`node $checker $wp $gp k_t003_layout`, String))
     @test startswith(stream_json, "[")
-    counts = read(`node -e "
+    counts = read(
+        `node -e "
       const s = JSON.parse(process.argv[1]);
       console.log(s.filter(c => c.op === 'set_font').length);
-    " $stream_json`, String)
+    " $stream_json`,
+        String,
+    )
     @test strip(counts) == "8"
 end
 
@@ -1713,8 +2261,21 @@ function k_t004_table_layout()
     ctx = WasmCtx()
     # "−1.5×10\nHi" — mixed charset incl. the non-ASCII tick glyphs
     cps = Int64[0x2212, 49, 46, 53, 0x00D7, 49, 48, 10, 72, 105]
-    gc = glyph_collection!(t, ctx, cps, Int64(0), Int64(400), Int64(0),
-                           14.0, 0.5, 1.0, 1.0, -1.0, 0.3, 0.0)
+    gc = glyph_collection!(
+        t,
+        ctx,
+        cps,
+        Int64(0),
+        Int64(400),
+        Int64(0),
+        14.0,
+        0.5,
+        1.0,
+        1.0,
+        -1.0,
+        0.3,
+        0.0,
+    )
     s = 0.0
     for i in eachindex(gc.origins_x)
         s += gc.origins_x[i] * Float64(i) + gc.origins_y[i]
@@ -1726,14 +2287,15 @@ end
     # table shape + face-level values straight from FreeType
     @test length(WasmMakie.GLYPH_METRICS) == 5 * WasmMakie.METRIC_NCPS
     @test length(WasmMakie.FACE_METRICS) == 5
-    @test WasmMakie.FACE_METRICS[1] == (0.947, 0.218, 1.165)  # TGH (= axis TEXT_HEIGHT_RATIO)
+    @test WasmMakie.FACE_METRICS[1] ==
+        (0.947, 0.218, 1.165) # TGH (= axis TEXT_HEIGHT_RATIO)
 
     t = TableExtents()
     r = RecordingCtx()
     # 'M' in TGH Regular: Helvetica-metric advance, no ctx traffic
     gM = glyph_extent!(t, r, Int64(77), Int64(0), Int64(400), Int64(0))
     @test gM.hadvance ≈ 0.833
-    @test isempty(r.commands)   # tables are pure — no measure ops recorded
+    @test isempty(r.commands) # tables are pure — no measure ops recorded
     @test gM.font_height ≈ 1.165
 
     # tabular figures: all ten digits share one advance (tick alignment)
@@ -1751,7 +2313,8 @@ end
     gMd = glyph_extent!(t, r, Int64(77), Int64(1), Int64(400), Int64(0))
     @test gMd.hadvance != gM.hadvance
     gq = glyph_extent!(t, r, Int64(0x4E2D), Int64(0), Int64(400), Int64(0))
-    @test gq.hadvance == glyph_extent!(t, r, Int64('?'), Int64(0), Int64(400), Int64(0)).hadvance
+    @test gq.hadvance ==
+        glyph_extent!(t, r, Int64('?'), Int64(0), Int64(400), Int64(0)).hadvance
 
     # the tick-label glyphs are real entries (− and ×), not fallbacks
     gminus = glyph_extent!(t, r, Int64(0x2212), Int64(0), Int64(400), Int64(0))
@@ -1760,17 +2323,26 @@ end
     # THE T-004 GATE: table-driven layout is BIT-IDENTICAL native vs wasm
     native = k_t004_table_layout()
     @test native != 0
-    bytes = compile_with_canvas(Any[(k_t004_table_layout, (), "k")])
+    bytes = compile_with_canvas(k_t004_table_layout, ())
     dir = mktempdir()
-    wp = joinpath(dir, "k.wasm"); write(wp, bytes)
+    wp = joinpath(dir, "k.wasm")
+    write(wp, bytes)
     runner = joinpath(dir, "run.js")
-    write(runner, """
+    write(
+        runner,
+        """
     const fs = require('fs');
+    const dart = {
+      stackTraceGetCurrent: () => '', stackTraceToString: (t) => String(t),
+      print: (s) => console.log(s), stringFromAsciiBytes: () => '', stringFromCharCodeArray: () => '',
+    };
     WebAssembly.instantiate(fs.readFileSync(process.argv[2]),
-        {canvas2d: new Proxy({}, {get: () => () => 0n}), Math: {pow: Math.pow}}).then(m => {
-      console.log('RESULT ' + m.instance.exports.k());
+        {canvas2d: new Proxy({}, {get: () => () => 0n}), dart, io: new Proxy({}, {get: () => () => 0}), Math: {pow: Math.pow}},
+        {builtins: ['js-string']}).then(m => {
+      console.log('RESULT ' + m.instance.exports.k_t004_table_layout());
     }).catch(e => console.log('FAIL ' + e));
-    """)
+    """,
+    )
     out = strip(read(`node $runner $wp`, String))
     @test out == "RESULT $native"
 
@@ -1785,14 +2357,19 @@ end
     WasmMakie.text_buf_push(rr, Int64('H'))
     WasmMakie.fill_text_buf(rr, 10.0, 70.0)
     gH = glyph_extent!(t, rr, Int64('H'), Int64(0), Int64(400), Int64(0))
-    px = 10 + round(Int, 0.5 * (gH.right - gH.left) * 64)   # ink center x (left is −leftinkbound)
-    py = 70 - round(Int, 0.5 * gH.ascent * 64)              # crossbar y
-    res = render_commands(to_json(rr); width = 120, height = 80,
-                          probes = [(px, py), (110, 10)])
+    px = 10 +
+        round(Int, 0.5 * (gH.right - gH.left) * 64) # ink center x (left is −leftinkbound)
+    py = 70 - round(Int, 0.5 * gH.ascent * 64) # crossbar y
+    res = render_commands(
+        to_json(rr);
+        width = 120,
+        height = 80,
+        probes = [(px, py), (110, 10)],
+    )
     if res === nothing
         @test_skip "playwright unavailable"
     else
-        @test res.pixels[(px, py)][1] < 128       # crossbar ink where the table says
+        @test res.pixels[(px, py)][1] < 128 # crossbar ink where the table says
         @test res.pixels[(110, 10)] == (255, 255, 255, 255)
     end
 end
@@ -1809,9 +2386,285 @@ end
     @test length(t3) == 2
 end
 
+# CairoMakie drop-in parity WasmGC differential kernel
+function k_cairo_parity_wasm_inner(ctx)
+    f = Figure(theme = theme_dark(), size = (640.0, 420.0))
+    Label(f[0, :], "WasmGC Parity"; fontsize = 16.0, font = :bold)
+    ax1 = Axis(f[1, 1]; title = "Log + Star", yscale = log10, xticklabelrotation = 0.4)
+    lines!(
+        ax1,
+        [1.0, 2.0, 3.0, 4.0],
+        [1.0, 10.0, 100.0, 1000.0];
+        color = "#56B4E9",
+        linestyle = :dashdotdot,
+        label = "pow10",
+    )
+    scatter!(
+        ax1,
+        [1.0, 2.0, 3.0, 4.0],
+        [1.0, 10.0, 100.0, 1000.0];
+        marker = :star5,
+        color = [0.0, 0.33, 0.66, 1.0],
+        colormap = :plasma,
+        markersize = 10.0,
+    )
+    text!(ax1, 2.5, 30.0, "Mid"; align = (:center, :bottom))
+    axislegend(ax1; position = :lt)
+    ax2 = Axis(f[1, 2]; title = "Arrows + HBar + ECDF")
+    barplot!(ax2, [1.0, 2.0, 3.0], [2.0, 4.0, 3.0]; direction = :x, color = :coral)
+    arrows2d!(ax2, [0.5, 1.5], [1.0, 2.0], [1.0, 0.5], [0.5, -0.4]; color = :gold)
+    ecdfplot!(ax2, [0.2, 0.8, 1.4, 2.1, 2.9]; color = :limegreen)
+    render!(f, ctx)
+    return Int64(0)
+end
+k_cairo_parity_wasm() = k_cairo_parity_wasm_inner(WasmCtx())
+
+@testset "CairoMakie parity: colormaps, colors & themes" begin
+    # All 25 built-in colormaps + Reverse + (cmap, alpha)
+    cmaps = (
+        :viridis,
+        :plasma,
+        :inferno,
+        :magma,
+        :cividis,
+        :turbo,
+        :jet,
+        :hot,
+        :grays,
+        :Greys,
+        :Blues,
+        :Reds,
+        :Greens,
+        :Oranges,
+        :Purples,
+        :YlOrRd,
+        :YlGnBu,
+        :RdBu,
+        :coolwarm,
+        :seismic,
+        :bwr,
+        :PiYG,
+        :PRGn,
+        :Spectral,
+        :twilight,
+    )
+    for cm in cmaps
+        spec = WasmMakie.to_colormap_spec(cm)
+        c0 = sample_colormap(spec, 0.0)
+        c1 = sample_colormap(spec, 1.0)
+        @test all(0.0 .<= c0 .<= 1.0)
+        @test all(0.0 .<= c1 .<= 1.0)
+        @test length(to_colormap(cm)) >= 2
+    end
+    r0 = sample_colormap(WasmMakie.to_colormap_spec(Reverse(:viridis)), 0.0)
+    v1 = sample_colormap(WasmMakie.to_colormap_spec(:viridis), 1.0)
+    @test r0 == v1
+    ca = sample_colormap(WasmMakie.to_colormap_spec((:plasma, 0.5)), 0.5)
+    @test ca[4] ≈ 0.5
+
+    # Colors: Wong palette, Cycled, hex (#RGB, #RGBA, #RRGGBB, #RRGGBBAA), CSS names, tuples
+    wc = wong_colors()
+    @test length(wc) == 7
+    @test wong_colors(0.5)[1][4] == 0.5
+    @test to_color(Cycled(1)) == wc[1]
+    @test to_color(Cycled(8)) == wc[1]
+    @test to_color("#f0a")[1] ≈ 1.0 &&
+        to_color("#f0a")[2] ≈ 0.0 &&
+        to_color("#f0a")[3] ≈ 170 / 255
+    @test to_color("#1f77b4")[1] ≈ 0x1f / 255
+    @test to_color("#00ff0080")[4] ≈ 0x80 / 255
+    @test to_color((:steelblue, 0.4))[4] ≈ 0.4
+    @test to_color(:crimson)[1] > 0.8 && to_color(:gray50)[1] ≈ 0.5
+
+    # All 6 CairoMakie themes + set_theme! / with_theme
+    @test theme_minimal().xgridvisible == false && theme_minimal().topspinevisible == false
+    @test theme_dark().backgroundcolor[1] < 0.2
+    @test theme_black().backgroundcolor[1] == 0.0
+    @test theme_light().backgroundcolor == (1.0, 1.0, 1.0, 1.0)
+    @test theme_ggplot2().axis_backgroundcolor[1] > 0.85
+    @test theme_latexfonts().font_family == WasmMakie.FONT_FAMILY_SERIF
+    res_bg = with_theme(theme_dark()) do
+        Figure().backgroundcolor
+    end
+    @test res_bg == theme_dark().backgroundcolor
+    @test Figure().backgroundcolor == default_theme().backgroundcolor
+end
+
+@testset "CairoMakie parity: layout, scales, blocks & axis features" begin
+    # Scales, DataAspect/AxisAspect, reversed axes, rotation, custom ticks, axis linking
+    fig = Figure(resolution = (800, 500))
+    @test fig.width == 800.0 && fig.height == 500.0
+    Label(fig[0, :], "Super Title"; fontsize = 18, font = :bold)
+    Box(fig[1, 3]; color = (:lightgray, 0.4), strokecolor = :black, strokewidth = 1.0)
+    ax1 = Axis(
+        fig[1, 1];
+        title = "Log10",
+        yscale = log10,
+        xreversed = true,
+        xticklabelrotation = pi / 6,
+        aspect = DataAspect(),
+        xticks = LinearTicks(4),
+    )
+    lines!(ax1, [1.0, 2.0, 3.0, 4.0], [1.0, 10.0, 100.0, 1000.0]; label = "log")
+    ax2 = Axis(
+        fig[1, 2];
+        title = "PseudoLog",
+        yscale = pseudolog10,
+        yticks = ([0.0, 10.0, 100.0], ["0", "10", "100"]),
+    )
+    lines!(ax2, [1.0, 2.0, 3.0, 4.0], [-5.0, 0.0, 25.0, 200.0]; label = "plog")
+    linkxaxes!(ax1, ax2)
+    @test ax1.link_x_group != 0 && ax1.link_x_group == ax2.link_x_group
+    linkyaxes!(ax1, ax2)
+    @test ax1.link_y_group != 0 && ax1.link_y_group == ax2.link_y_group
+
+    # Nested GridLayout via BOTH Makie syntaxes + Legend block + colgap!/rowgap!/resize_to_layout!
+    gl = fig[2, 1:2] = GridLayout()
+    ax3 = Axis(gl[1, 1]; title = "Sqrt", yscale = sqrt, aspect = AxisAspect(1.5))
+    lines!(ax3, [0.0, 1.0, 4.0, 9.0], [0.0, 1.0, 4.0, 9.0])
+    ax4 = Axis(gl[1, 2]; title = "Log2", yscale = log2, yreversed = true)
+    lines!(ax4, [1.0, 2.0, 3.0], [1.0, 4.0, 16.0])
+    Legend(
+        fig[2, 3],
+        [
+            LineElement(color = :steelblue, linestyle = :dash),
+            MarkerElement(color = :crimson, marker = :diamond),
+            PolyElement(color = (:orange, 0.5), strokecolor = :black),
+        ],
+        ["Line", "Marker", "Poly"],
+        "Legend",
+    )
+    colgap!(fig, 12)
+    rowgap!(fig, 12)
+    resize_to_layout!(fig)
+    r = RecordingCtx()
+    render!(fig, r)
+    @test length(r.commands) > 200
+    @test any(c -> c.op === :rotate, r.commands) # rotated x tick labels
+end
+
+@testset "CairoMakie parity: 2D primitives, 16 markers, new recipes & non-mutating API" begin
+    # All 16 markers + Char marker + custom linestyles
+    fig = Figure(size = (700, 500))
+    ax = Axis(fig[1, 1]; title = "Markers & Recipes")
+    markers = (
+        :circle,
+        :rect,
+        :diamond,
+        :utriangle,
+        :dtriangle,
+        :ltriangle,
+        :rtriangle,
+        :cross,
+        :xcross,
+        :star5,
+        :hexagon,
+        :pentagon,
+        :octagon,
+        :hline,
+        :vline,
+        '★',
+    )
+    for (i, mk) in enumerate(markers)
+        scatter!(ax, [Float64(i)], [1.0]; marker = mk, markersize = 10.0, color = Cycled(i))
+    end
+    lines!(ax, [1.0, 8.0, 16.0], [2.0, 2.5, 2.0]; linestyle = :dashdotdot)
+    lines!(ax, [1.0, 8.0, 16.0], [3.0, 3.5, 3.0]; linestyle = (:dash, :dense))
+    lines!(ax, [1.0, 8.0, 16.0], [4.0, 4.5, 4.0]; linestyle = [8.0, 3.0, 2.0, 3.0])
+    band!(
+        ax,
+        [1.0, 2.0, 3.0, 4.0, 5.0],
+        [0.1, 0.2, NaN, 0.1, 0.2],
+        [0.5, 0.6, NaN, 0.5, 0.6],
+    )
+    text!(
+        ax,
+        8.0,
+        5.0,
+        "Annotation";
+        align = (:center, :bottom),
+        rotation = 0.2,
+        font = :bold,
+    )
+    arrows2d!(ax, [2.0, 6.0], [1.5, 1.5], [1.0, -0.5], [0.8, 0.9]; color = :crimson)
+    bracket!(ax, 2.0, 4.8, 6.0, 4.8; text = "width", orientation = :up)
+    r = RecordingCtx()
+    render!(fig, r)
+    @test length(r.commands) > 150
+
+    # Horizontal barplot / hist normalizations / horizontal errorbars & rangebars / spy / ecdfplot
+    fig2 = Figure(size = (800, 600))
+    barplot!(Axis(fig2[1, 1]), [1, 2, 3], [3.0, 5.0, 2.0]; direction = :x, fillto = 0.5)
+    hist!(
+        Axis(fig2[1, 2]),
+        [0.1, 0.2, 0.25, 0.5, 0.55, 0.6, 0.9];
+        bins = 5,
+        normalization = :pdf,
+    )
+    hist!(
+        Axis(fig2[1, 3]),
+        [0.1, 0.2, 0.25, 0.5, 0.55, 0.6, 0.9];
+        bins = [0.0, 0.3, 0.7, 1.0],
+        normalization = :probability,
+        direction = :x,
+    )
+    errorbars!(
+        Axis(fig2[2, 1]),
+        [1.0, 2.0],
+        [1.0, 2.0],
+        [0.2, 0.3],
+        [0.4, 0.1];
+        direction = :x,
+        whiskerwidth = 8.0,
+    )
+    rangebars!(Axis(fig2[2, 1]), [3.0, 4.0], [0.5, 1.0], [1.5, 2.5]; direction = :x)
+    spy!(Axis(fig2[2, 2]), [1.0 0.0 2.0; 0.0 3.0 0.0; 4.0 0.0 5.0]; colormap = :plasma)
+    ecdfplot!(Axis(fig2[2, 3]), [1.0, 2.0, 2.5, 4.0, 5.0])
+    r2 = RecordingCtx()
+    render!(fig2, r2)
+    @test length(r2.commands) > 250
+
+    # Non-mutating FigureAxisPlot & AxisPlot destructuring + save + activate!
+    fap = scatterlines(1:5, [1.0, 3.0, 2.0, 5.0, 4.0]; color = :steelblue, label = "sl")
+    @test fap isa FigureAxisPlot
+    f_out, ax_out, plt_out = fap
+    @test f_out isa Figure && ax_out isa Axis
+    ap = lines(f_out[1, 2], 1:5, [5.0, 4.0, 3.0, 2.0, 1.0])
+    @test ap isa AxisPlot
+    dir = mktempdir()
+    hp = joinpath(dir, "out.html")
+    jp = joinpath(dir, "out.json")
+    save(hp, fap)
+    save(jp, fap)
+    @test isfile(hp) && filesize(hp) > 1000
+    @test isfile(jp) && startswith(read(jp, String), "[")
+    @test WasmMakie.activate!() === nothing
+end
+
+@testset "CairoMakie parity WasmGC differential (WasmTarget v0.6 + Node)" begin
+    r_host = RecordingCtx()
+    k_cairo_parity_wasm_inner(r_host)
+    bytes = compile_figure(k_cairo_parity_wasm, ())
+    @test bytes isa Vector{UInt8} && length(bytes) > 100_000
+    dir = mktempdir()
+    wp = joinpath(dir, "parity.wasm")
+    write(wp, bytes)
+    gp = joinpath(dir, "glue.js")
+    write(gp, js_glue())
+    checker = joinpath(@__DIR__, "wasm_stream_check.js")
+    wasm_json = strip(read(`node $checker $wp $gp k_cairo_parity_wasm`, String))
+    @test startswith(wasm_json, "[")
+    norm(j) = mktempdir() do d
+        f = joinpath(d, "s.json")
+        write(f, j)
+        strip(read(`node $(joinpath(@__DIR__, "normalize_stream.js")) $f`, String))
+    end
+    @test norm(to_json(r_host)) == norm(wasm_json)
+end
+
 @testset "WasmMakie scaffold" begin
     @test WasmMakie isa Module
-    @test pkgversion(WasmMakie) isa VersionNumber  # release-please owns the number
+    @test pkgversion(WasmMakie) isa VersionNumber
     # Host-agnostic guarantee: no web-framework or notebook-system reference
     # may ever appear in src/. This test is the enforcement.
     src_dir = joinpath(dirname(@__DIR__), "src")

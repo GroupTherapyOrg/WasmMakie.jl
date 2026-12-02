@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0]
+
+### WasmTarget v0.6 (WasmGC) Upgrade
+* Migrated all 72 Canvas2D host ops (`src/ops.jl`) to native WasmTarget v0.6 `ccall((:op, "canvas2d"), ...)` imports overlaid on `WasmTarget.METHOD_TABLE`, keeping native host execution safe (zero `dlopen` failures during host-side reactive signal analysis) while lowering directly to WasmGC host imports via `WasmTarget.compile(...; host_modules=["canvas2d"])`.
+* Added native `WasmTarget.WasmExternRef` + `WasmTarget.to_js_string` string ops (`fill_text_str`, `stroke_text_str`, `measure_text_str_width`, `set_font_str`, `set_fill_str`, `set_stroke_str`, `set_shadow_color_str`) using `{ builtins: ["js-string"] }`.
+* Added `compile_figure`, `WASMTARGET_V2 = true`, and standalone `"dart"` embedder shim in `wasm_html_snippet` and test runners.
+
+### Near 1-to-1 `CairoMakie.jl` 2D Drop-In Parity
+* **Colors, Colormaps & Themes:** Exact `Makie.wong_colors()` cycle, `Cycled`, hex (`#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`) & CSS named color parsing, `(color, alpha)` tuples, 25 built-in colormaps (`:viridis`, `:plasma`, `:inferno`, `:magma`, `:cividis`, `:turbo`, `:RdBu`, `:coolwarm`, etc.) with `Reverse` & alpha, and full `Theme` / `set_theme!` / `with_theme` + `theme_minimal()`, `theme_dark()`, `theme_black()`, `theme_light()`, `theme_ggplot2()`, `theme_latexfonts()`.
+* **Layout, Scales & Blocks:** `Figure` (`resolution` compat, `fontsize`, `fonts`), `Axis` scales (`identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`), `DataAspect`/`AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, standalone `Legend` (`LineElement`/`MarkerElement`/`PolyElement`), `Label` (incl. `fig[0, :]`), `Box`, nested `GridLayout` (`gl = fig[r, c] = GridLayout()` & `GridLayout(fig[r, c])`), `colgap!`/`rowgap!`/`resize_to_layout!`.
+* **2D Primitives & Recipes:** All 16 markers + `Char` markers, custom dash patterns & `:dashdotdot`, horizontal `direction = :x` for `barplot!`/`errorbars!`/`rangebars!`/`hist!`, `hist!` normalizations (`:none`, `:pdf`, `:density`, `:probability`) & edge vectors, `NaN`-splitting `band!`, per-point colormapped `scatter!`/`lines!`, plus new recipes `text!`, `arrows!`/`arrows2d!`, `bracket!`, `spy!`, `ecdfplot!`, and full non-mutating `FigureAxisPlot` / `AxisPlot` constructors.
+
 ## [0.1.2](https://github.com/GroupTherapyOrg/WasmMakie.jl/compare/v0.1.1...v0.1.2) (2026-06-16)
 
 

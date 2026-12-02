@@ -23,7 +23,7 @@ struct GlyphCollection
     origins_x::Vector{Float64} # per-glyph origin relative to the anchor, rotated
     origins_y::Vector{Float64}
     scale::Float64
-    rotation::Float64          # radians, ccw (already applied to origins)
+    rotation::Float64 # radians, ccw (already applied to origins)
 end
 
 "Upstream halign2num: :left|:center|:right or a number → 0..1."
@@ -31,8 +31,9 @@ halign2num(h::Symbol) = h === :left ? 0.0 : h === :right ? 1.0 : 0.5
 halign2num(h::Real) = Float64(h)
 
 "Upstream valign2num: :top|:center|:bottom|:baseline or a number; baseline → -1.0 sentinel."
-valign2num(v::Symbol) = v === :top ? 1.0 : v === :bottom ? 0.0 :
-                        v === :baseline ? -1.0 : 0.5
+valign2num(v::Symbol) = v === :top ?
+    1.0 :
+    v === :bottom ? 0.0 : v === :baseline ? -1.0 : 0.5
 valign2num(v::Real) = Float64(v)
 
 """
@@ -45,11 +46,21 @@ Verbatim-structure translation of Makie `glyph_collection`. `halign` ∈ 0..1,
 (automatic → follows halign), `rotation` in radians, `word_wrap_width` ≤ 0
 disables wrapping.
 """
-function glyph_collection!(p, ctx, cps::Vector{Int64},
-                           fam::Int64, weight::Int64, italic::Int64,
-                           fontscale_px::Float64, halign::Float64, valign::Float64,
-                           lineheight_factor::Float64, justification::Float64,
-                           rotation::Float64, word_wrap_width::Float64)
+function glyph_collection!(
+    p,
+    ctx,
+    cps::Vector{Int64},
+    fam::Int64,
+    weight::Int64,
+    italic::Int64,
+    fontscale_px::Float64,
+    halign::Float64,
+    valign::Float64,
+    lineheight_factor::Float64,
+    justification::Float64,
+    rotation::Float64,
+    word_wrap_width::Float64,
+)
     if isempty(cps)
         return GlyphCollection(Int64[], Float64[], Float64[], fontscale_px, rotation)
     end
@@ -60,8 +71,8 @@ function glyph_collection!(p, ctx, cps::Vector{Int64},
     # charinfos (parallel vectors): char may be rewritten ' '→'\n' by wrapping
     chars = Vector{Int64}(undef, n)
     advances = Vector{Float64}(undef, n)
-    ascenders = Vector{Float64}(undef, n)   # font-level, scaled
-    descenders = Vector{Float64}(undef, n)  # negative, like FreeType descender
+    ascenders = Vector{Float64}(undef, n)  # font-level, scaled
+    descenders = Vector{Float64}(undef, n) # negative, like FreeType descender
     lineheights = Vector{Float64}(undef, n)
     for i in 1:n
         g = glyph_extent!(p, ctx, cps[i], fam, weight, italic)
@@ -87,7 +98,8 @@ function glyph_collection!(p, ctx, cps::Vector{Int64},
             push!(xs[end], x)
             x += advances[i]
 
-            if 0.0 < word_wrap_width < x && last_space_local_idx != 0 &&
+            if 0.0 < word_wrap_width < x &&
+                    last_space_local_idx != 0 &&
                     ((chars[i] == Int64(' ') || chars[i] == Int64('\n')) || i == n)
                 newline_offset = xs[end][last_space_local_idx + 1]
                 moved = Float64[]

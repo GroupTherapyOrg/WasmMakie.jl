@@ -19,12 +19,23 @@ end
 
 @testset "optimize_ticks parity vs PlotUtils (C-002, subprocess oracle)" begin
     cases = [
-        "(0.0, 10.0)", "(0.0, 1.0)", "(-5.0, 5.0)", "(0.001, 0.0023)",
-        "(-1.0e6, 1.0e6)", "(2.5, 7.5)", "(0.0, 100.0)", "(-0.1, 0.7)",
-        "(1234.5, 1236.7)", "(-273.15, 0.0)", "(0.0, 1.0e-9)",
-        "(0.0, 10.0; extend_ticks=true)", "(-3.0, 17.0; k_max=4)",
-        "(-3.0, 17.0; k_ideal=8, k_max=12)", "(-3.0, 17.0; strict_span=false)",
-        "(0.0, 4.0; scale=:log10)", "(1.0, 9.0; scale=:log2)",
+        "(0.0, 10.0)",
+        "(0.0, 1.0)",
+        "(-5.0, 5.0)",
+        "(0.001, 0.0023)",
+        "(-1.0e6, 1.0e6)",
+        "(2.5, 7.5)",
+        "(0.0, 100.0)",
+        "(-0.1, 0.7)",
+        "(1234.5, 1236.7)",
+        "(-273.15, 0.0)",
+        "(0.0, 1.0e-9)",
+        "(0.0, 10.0; extend_ticks=true)",
+        "(-3.0, 17.0; k_max=4)",
+        "(-3.0, 17.0; k_ideal=8, k_max=12)",
+        "(-3.0, 17.0; strict_span=false)",
+        "(0.0, 4.0; scale=:log10)",
+        "(1.0, 9.0; scale=:log2)",
     ]
     script = "import PlotUtils\n" *
         join(["println(repr(PlotUtils.optimize_ticks$(c)))" for c in cases], "\n")
@@ -42,7 +53,10 @@ end
     # measure PlotUtils as users run it — default bounds elision.
     oracle = mktempdir() do dir
         out = joinpath(dir, "oracle.txt")
-        run(pipeline(`$jlcmd --check-bounds=auto --project=$proj --startup-file=no -e $script`; stdout=out))
+        run(pipeline(
+            `$jlcmd --check-bounds=auto --project=$proj --startup-file=no -e $script`;
+            stdout = out,
+        ))
         readlines(out)
     end
     @test length(oracle) == length(cases)

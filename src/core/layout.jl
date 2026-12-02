@@ -17,7 +17,7 @@ const SIZE_RELATIVE = Int64(2)
 "Fixed(px) / Relative(fraction) / Auto(weight) — GridLayoutBase's ContentSize as a tagged union."
 struct SizeSpec
     kind::Int64
-    value::Float64   # px for FIXED, fraction for RELATIVE, weight for AUTO
+    value::Float64 # px for FIXED, fraction for RELATIVE, weight for AUTO
 end
 auto_size() = SizeSpec(SIZE_AUTO, 1.0)
 fixed_size(px::Float64) = SizeSpec(SIZE_FIXED, px)
@@ -50,9 +50,11 @@ function _sizes_1d(space::Float64, specs::Vector{SizeSpec})
     end
     remaining = space - fixed_sum - rel_sum
     for (i, s) in enumerate(specs)
-        out[i] = s.kind == SIZE_FIXED ? s.value :
-                 s.kind == SIZE_RELATIVE ? s.value * space :
-                 auto_weight_sum > 0.0 ? remaining * (s.value / auto_weight_sum) : 0.0
+        out[i] = s.kind == SIZE_FIXED ?
+            s.value :
+            s.kind == SIZE_RELATIVE ?
+                s.value * space :
+                auto_weight_sum > 0.0 ? remaining * (s.value / auto_weight_sum) : 0.0
     end
     return out
 end
@@ -70,28 +72,69 @@ otherwise Inside (protrusions consume interior space).
 Returns the INNER rect per cell, row-major, in y-down device coordinates
 (row 1 at the top, matching the canvas frame the draw layer uses).
 """
-function solve_grid(x::Float64, y::Float64, w::Float64, h::Float64,
-                    nrows::Int64, ncols::Int64, prots::Vector{Protrusions},
-                    rowsizes::Vector{SizeSpec}, colsizes::Vector{SizeSpec},
-                    rowgap::Float64, colgap::Float64; outside_pad::Float64 = 0.0)
+function solve_grid(
+    x::Float64,
+    y::Float64,
+    w::Float64,
+    h::Float64,
+    nrows::Int64,
+    ncols::Int64,
+    prots::Vector{Protrusions},
+    rowsizes::Vector{SizeSpec},
+    colsizes::Vector{SizeSpec},
+    rowgap::Float64,
+    colgap::Float64;
+    outside_pad::Float64 = 0.0,
+)
     outside = outside_pad > 0.0
     cx = x + outside_pad
     cy = y + outside_pad
     cw = w - 2.0 * outside_pad
     ch = h - 2.0 * outside_pad
 
-    at(r, c) = prots[(r - 1) * ncols + c]
     # per-column/row protrusion maxima (translated from _compute_maxgrid)
-    L = [maximum(at(r, c).l for r in 1:nrows) for c in 1:ncols]
-    R = [maximum(at(r, c).r for r in 1:nrows) for c in 1:ncols]
-    T = [maximum(at(r, c).t for c in 1:ncols) for r in 1:nrows]
-    B = [maximum(at(r, c).b for c in 1:ncols) for r in 1:nrows]
+    L = Vector{Float64}(undef, ncols)
+    R = Vector{Float64}(undef, ncols)
+    for c in 1:ncols
+        ml = -Inf
+        mr = -Inf
+        for r in 1:nrows
+            p = prots[(r - 1) * ncols + c]
+            p.l > ml && (ml = p.l)
+            p.r > mr && (mr = p.r)
+        end
+        L[c] = ml
+        R[c] = mr
+    end
+    T = Vector{Float64}(undef, nrows)
+    B = Vector{Float64}(undef, nrows)
+    for r in 1:nrows
+        mt = -Inf
+        mb = -Inf
+        for c in 1:ncols
+            p = prots[(r - 1) * ncols + c]
+            p.t > mt && (mt = p.t)
+            p.b > mb && (mb = p.b)
+        end
+        T[r] = mt
+        B[r] = mb
+    end
 
     # gaps between tracks host the adjoining protrusions
-    colgaps_p = [L[c + 1] + R[c] for c in 1:(ncols - 1)]
-    rowgaps_p = [T[r + 1] + B[r] for r in 1:(nrows - 1)]
-    sumcolgaps = isempty(colgaps_p) ? 0.0 : sum(colgaps_p)
-    sumrowgaps = isempty(rowgaps_p) ? 0.0 : sum(rowgaps_p)
+    colgaps_p = Vector{Float64}(undef, max(Int64(0), ncols - 1))
+    sumcolgaps = 0.0
+    for c in 1:(ncols - 1)
+        g = L[c + 1] + R[c]
+        colgaps_p[c] = g
+        sumcolgaps += g
+    end
+    rowgaps_p = Vector{Float64}(undef, max(Int64(0), nrows - 1))
+    sumrowgaps = 0.0
+    for r in 1:(nrows - 1)
+        g = T[r + 1] + B[r]
+        rowgaps_p[r] = g
+        sumrowgaps += g
+    end
 
     # Upstream semantics: Outside subtracts the edge protrusions (they live
     # inside the padded content box); Inside lets them OVERFLOW the bbox.
@@ -101,15 +144,29 @@ function solve_grid(x::Float64, y::Float64, w::Float64, h::Float64,
     space_cols = remaining_w - colgap * (ncols - 1)
     space_rows = remaining_h - rowgap * (nrows - 1)
 
-    colwidths = max.(_sizes_1d(space_cols, colsizes), 1.0)
-    rowheights = max.(_sizes_1d(space_rows, rowsizes), 1.0)
+    raw_cw = _sizes_1d(space_cols, colsizes)
+    raw_rh = _sizes_1d(space_rows, rowsizes)
+    colwidths = Vector{Float64}(undef, ncols)
+    sum_cw = 0.0
+    for c in 1:ncols
+        v = raw_cw[c] > 1.0 ? raw_cw[c] : 1.0
+        colwidths[c] = v
+        sum_cw += v
+    end
+    rowheights = Vector{Float64}(undef, nrows)
+    sum_rh = 0.0
+    for r in 1:nrows
+        v = raw_rh[r] > 1.0 ? raw_rh[r] : 1.0
+        rowheights[r] = v
+        sum_rh += v
+    end
 
     # alignment (upstream tail): when the grid doesn't fill its box, the
     # default :center halign/valign shifts it by half the slack
     sumaddedcol = colgap * (ncols - 1)
     sumaddedrow = rowgap * (nrows - 1)
-    gridwidth = sum(colwidths) + sumcolgaps + sumaddedcol + (outside ? L[1] + R[end] : 0.0)
-    gridheight = sum(rowheights) + sumrowgaps + sumaddedrow + (outside ? T[1] + B[end] : 0.0)
+    gridwidth = sum_cw + sumcolgaps + sumaddedcol + (outside ? L[1] + R[end] : 0.0)
+    gridheight = sum_rh + sumrowgaps + sumaddedrow + (outside ? T[1] + B[end] : 0.0)
     xadjust = 0.5 * (cw - gridwidth)
     yadjust = 0.5 * (ch - gridheight)
 

@@ -13,9 +13,17 @@ Fast path: blit an ni×nj image into the screen rect from (x,y) spanning
 (w,h) — h is typically negative (y-up data → y-down canvas), which flips the
 blit exactly like CairoMakie's negative Cairo scale.
 """
-function draw_image_scaled!(ctx, pixels::Vector{NTuple{4,Float64}}, ni::Int64, nj::Int64,
-                            x::Float64, y::Float64, w::Float64, h::Float64,
-                            interpolate::Bool)
+function draw_image_scaled!(
+    ctx,
+    pixels::Vector{NTuple{4, Float64}},
+    ni::Int64,
+    nj::Int64,
+    x::Float64,
+    y::Float64,
+    w::Float64,
+    h::Float64,
+    interpolate::Bool,
+)
     if interpolate
         # EXTEND_PAD equivalent (the Cairo fast path clips the pattern to the
         # exact rect with pattern_set_extend(PAD)): pad the buffer with a
@@ -27,8 +35,13 @@ function draw_image_scaled!(ctx, pixels::Vector{NTuple{4,Float64}}, ni::Int64, n
             base = (clamp(j, 1, nj) - 1) * ni
             for i in 0:(ni + 1)
                 r, g, b, a = pixels[base + clamp(i, 1, ni)]
-                img_buf_push_rgba(ctx, round(Int64, 255.0 * r), round(Int64, 255.0 * g),
-                                  round(Int64, 255.0 * b), round(Int64, 255.0 * a))
+                img_buf_push_rgba(
+                    ctx,
+                    round(Int64, 255.0 * r),
+                    round(Int64, 255.0 * g),
+                    round(Int64, 255.0 * b),
+                    round(Int64, 255.0 * a),
+                )
             end
         end
         set_image_smoothing(ctx, Int64(1))
@@ -47,8 +60,13 @@ function draw_image_scaled!(ctx, pixels::Vector{NTuple{4,Float64}}, ni::Int64, n
         base = (j - 1) * ni
         for i in 1:ni
             r, g, b, a = pixels[base + i]
-            img_buf_push_rgba(ctx, round(Int64, 255.0 * r), round(Int64, 255.0 * g),
-                              round(Int64, 255.0 * b), round(Int64, 255.0 * a))
+            img_buf_push_rgba(
+                ctx,
+                round(Int64, 255.0 * r),
+                round(Int64, 255.0 * g),
+                round(Int64, 255.0 * b),
+                round(Int64, 255.0 * a),
+            )
         end
     end
     set_image_smoothing(ctx, Int64(0))
@@ -60,7 +78,7 @@ function draw_image_scaled!(ctx, pixels::Vector{NTuple{4,Float64}}, ni::Int64, n
     return nothing
 end
 
-function _normalize2(p::NTuple{2,Float64})
+function _normalize2(p::NTuple{2, Float64})
     n = sqrt(p[1] * p[1] + p[2] * p[2])
     n == 0.0 && return (0.0, 0.0)
     return (p[1] / n, p[2] / n)
@@ -74,8 +92,13 @@ Slow path (translated from `_draw_rect_heatmap`): one filled quad per cell.
 (idx = i + (j-1)*(ni+1)). Opaque cells are padded toward +i/+j to avoid
 antialiasing seams, exactly as upstream.
 """
-function draw_rect_heatmap!(ctx, xys::Vector{NTuple{2,Float64}}, ni::Int64, nj::Int64,
-                            pixels::Vector{NTuple{4,Float64}})
+function draw_rect_heatmap!(
+    ctx,
+    xys::Vector{NTuple{2, Float64}},
+    ni::Int64,
+    nj::Int64,
+    pixels::Vector{NTuple{4, Float64}},
+)
     stride = ni + 1
     for i in 1:ni
         for j in 1:nj

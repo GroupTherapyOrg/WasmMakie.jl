@@ -1,46 +1,20 @@
 """
     WasmMakie
 
-Makie's plotting API rendered through HTML Canvas2D, designed to compile to
-WebAssembly via WasmTarget.jl.
+Makie's plotting API rendered through HTML Canvas2D and compiled natively to
+WebAssembly GC (WasmGC) via `WasmTarget.jl` v0.6.
 
-WasmMakie is a standalone, host-agnostic package — like a normal Makie backend.
-It has no knowledge of any web framework or notebook system. Hosts integrate
-against a small generic embedding contract:
-
-  - `import_specs()` — the Canvas2D import surface (generated from the ops table)
-  - `js_glue()`      — the canonical JS import-object factory (same table)
-  - any function that builds a `Figure` and calls `render!(fig, ctx)` is
-    guaranteed WasmTarget-compilable
-  - `show(io, MIME"text/html", fig)` — a fully self-contained canvas + wasm
-    HTML fragment
-
-The acid test: a plain HTML file with a `<canvas>`, the compiled wasm module,
-and the glue JS shows a plot — no framework anywhere.
-
-Architecture: two tracks, one draw layer. The `draw/` layer consists of pure
-functions `(plain data, ctx) → canvas ops`, where `ctx` is either a `WasmCtx`
-(wasm import stubs, compiled by WasmTarget) or a `RecordingCtx` (typed command
-vector, host-side). The `CanvasMakie/` subpackage is a true `Makie.MakieScreen`
-backend driving the same draw layer from real Makie — the translation oracle
-and the upstream candidate.
-
-The closed-world type discipline for everything under `src/core/` and
-`src/draw/` is documented in the plan; the short version: concrete typed
-structs only — no `Dict{Symbol,Any}`, no `Any`/`Function` fields, no
-abstract-element vectors, no ccall, no IO in compiled paths.
+WasmMakie is a standalone, host-agnostic plotting backend designed for near
+1-to-1 drop-in parity with `CairoMakie.jl`:
+  - `import_specs()` — the `canvas2d` Wasm import surface
+  - `js_glue()`      — the canonical JS import-object factory + font loader
+  - `compile_figure` — compiles any WasmMakie drawing kernel via `WasmTarget.compile`
+  - `html_snippet` / `wasm_html_snippet` / `save` / `show(MIME"text/html")`
 """
 module WasmMakie
 
 import Base64
-
-# Stories land in this order (see WASMMAKIE_PLAN.md):
-#   ops.jl   — the canvas ops table (F-002) ✓
-#   ctx.jl   — WasmCtx / RecordingCtx (F-003)
-#   draw/    — shared draw layer (M1)
-#   core/    — static typed Makie API (M2)
-#   vendor/  — vendored leaf algorithms (M2)
-#   embed.jl — embedding contract (M7)
+import WasmTarget
 
 include("ops.jl")
 include("fonts.jl")
@@ -50,18 +24,20 @@ include("draw/scatter.jl")
 include("draw/image.jl")
 include("draw/poly.jl")
 include("draw/mesh.jl")
+include("vendor/colormap_viridis.jl")
+include("vendor/colors.jl")
+include("vendor/colormaps.jl")
 include("core/theme.jl")
 include("core/plots.jl")
-include("core/layout.jl")    # SizeSpec/Protrusions used by figure.jl (L-004)
+include("core/geometry.jl")
+include("core/layout.jl")
 include("core/figure.jl")
 include("core/plot_api.jl")
-include("core/geometry.jl")
+include("core/nonmutating.jl")
 include("vendor/ticks.jl")
 include("vendor/tick_format.jl")
 include("vendor/linear_ticks.jl")
 include("vendor/contour.jl")
-include("vendor/colormap_viridis.jl")
-include("vendor/colors.jl")
 include("core/text_extents.jl")
 include("vendor/text_layouting.jl")
 include("vendor/font_metrics.jl")
@@ -69,23 +45,52 @@ include("core/axis.jl")
 include("core/render.jl")
 include("embed.jl")
 
-export CANVAS_OPS, import_specs, js_glue, font_faces_json, FONT_FACES
+# Runtime / embedding / compilation contract
+export CANVAS_OPS, WASMTARGET_V2, import_specs, js_glue, font_faces_json, FONT_FACES
 export AbstractCtx, WasmCtx, RecordingCtx, Command, to_json
-export Figure, Axis, GridPosition, cycle_color
-export lines!, scatter!, barplot!, heatmap!, image!, render!
-export limits!, xlims!, ylims!, autolimits!, poly!
+export html_snippet, wasm_html_snippet, replay_js, js_specs
+export compile_figure, activate!, save
+
+# Colors, colormaps & themes
+export wong_colors, cycle_color, to_color, Cycled
+export ColormapSpec, Reverse, to_colormap, sample_colormap
+export Theme, default_theme, current_theme, set_theme!, with_theme
+export theme_minimal, theme_dark, theme_black, theme_light, theme_ggplot2, theme_latexfonts
+
+# Layout, blocks, scales, ticks & aspect
+export Figure, Axis, GridPosition, GridLayout, FigureAxisPlot, AxisPlot
+export Legend, LineElement, MarkerElement, PolyElement, axislegend
+export Colorbar, Label, Box
+export colsize!, rowsize!, colgap!, rowgap!, resize_to_layout!, Relative, Fixed, Auto
+export DataAspect, AxisAspect, LinearTicks, WilkinsonTicks, IntervalsBetween, pseudolog10
+export limits!, xlims!, ylims!, autolimits!
+export linkxaxes!, linkyaxes!, linkaxes!
+export hidedecorations!, hidexdecorations!, hideydecorations!, hidespines!
+export render!, Rect2
+
+# Text & layout utilities
 export GlyphExtent, ExtentProvider, glyph_extent!, text_advance!, string_extent!
 export GlyphCollection, glyph_collection!, halign2num, valign2num
 export TableExtents
-export hidedecorations!, hidexdecorations!, hideydecorations!, hidespines!
-export axislegend, Colorbar
-export colsize!, rowsize!, Relative, Fixed, Auto
-export hlines!, vlines!, hspan!, vspan!, ablines!, linesegments!, scatterlines!
-export stairs!, hist!, errorbars!, rangebars!, stem!, density!
-export band!, pie!, boxplot!, violin!
-export crossbar!, series!, waterfall!
-export contour!, contourf!
-export mesh!, surface!, meshscatter!
-export html_snippet, wasm_html_snippet, replay_js, js_specs
+
+# Mutating 2D plot primitives & recipes
+export lines!, scatter!, scatterlines!, barplot!, stairs!, stem!, band!
+export hlines!, vlines!, ablines!, hspan!, vspan!, linesegments!
+export poly!, mesh!, surface!, meshscatter!
+export heatmap!, image!, contour!, contourf!
+export hist!, density!, boxplot!, violin!
+export errorbars!, rangebars!, arrows!, arrows2d!
+export text!, bracket!, spy!, ecdfplot!
+export series!, crossbar!, waterfall!, pie!
+
+# Non-mutating 2D plot primitives & recipes (returning FigureAxisPlot / AxisPlot)
+export lines, scatter, scatterlines, barplot, stairs, stem, band
+export hlines, vlines, ablines, hspan, vspan, linesegments
+export poly, mesh, surface, meshscatter
+export heatmap, image, contour, contourf
+export hist, density, boxplot, violin
+export errorbars, rangebars, arrows, arrows2d
+export text, bracket, spy, ecdfplot
+export series, crossbar, waterfall, pie
 
 end # module

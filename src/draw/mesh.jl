@@ -20,9 +20,14 @@
 #     in painter's order (distinct surfaces in one mesh, e.g. arrow overlaps
 #     — Cairo composites successive patches the same way)
 
-@inline _edge_function(ax::Float64, ay::Float64, bx::Float64, by::Float64,
-                       cx::Float64, cy::Float64) =
-    (cx - ax) * (by - ay) - (cy - ay) * (bx - ax)
+@inline _edge_function(
+    ax::Float64,
+    ay::Float64,
+    bx::Float64,
+    by::Float64,
+    cx::Float64,
+    cy::Float64,
+) = (cx - ax) * (by - ay) - (cy - ay) * (bx - ax)
 
 """
     rasterize_mesh!(pix, depth, w, h, fx, fy, fz, fr, fg, fb, fa, faces)
@@ -32,12 +37,20 @@ index = x + (y−1)·w) with depth buffer `depth`. Vertex positions are PIXEL
 coords (fx/fy), `fz` the per-vertex depth (smaller = nearer, jl_rasterizer's
 `<=` test), `faces` flat vertex-index triples (1-based).
 """
-function rasterize_mesh!(pix::Vector{NTuple{4,Float64}}, depthbuf::Vector{Float64},
-                         w::Int64, h::Int64,
-                         fx::Vector{Float64}, fy::Vector{Float64}, fz::Vector{Float64},
-                         fr::Vector{Float64}, fg::Vector{Float64},
-                         fb::Vector{Float64}, fa::Vector{Float64},
-                         faces::Vector{Int64})
+function rasterize_mesh!(
+    pix::Vector{NTuple{4, Float64}},
+    depthbuf::Vector{Float64},
+    w::Int64,
+    h::Int64,
+    fx::Vector{Float64},
+    fy::Vector{Float64},
+    fz::Vector{Float64},
+    fr::Vector{Float64},
+    fg::Vector{Float64},
+    fb::Vector{Float64},
+    fa::Vector{Float64},
+    faces::Vector{Int64},
+)
     nfaces = div(length(faces), 3)
     for fi in 1:nfaces
         i1 = faces[3 * fi - 2]
@@ -45,8 +58,14 @@ function rasterize_mesh!(pix::Vector{NTuple{4,Float64}}, depthbuf::Vector{Float6
         i3 = faces[3 * fi]
         # faces touching a NaN vertex draw nothing (Band-with-NaN gaps —
         # matches Cairo, which skips mesh patches with non-finite corners)
-        (isfinite(fx[i1]) && isfinite(fy[i1]) && isfinite(fx[i2]) &&
-         isfinite(fy[i2]) && isfinite(fx[i3]) && isfinite(fy[i3])) || continue
+        (
+            isfinite(fx[i1]) &&
+                isfinite(fy[i1]) &&
+                isfinite(fx[i2]) &&
+                isfinite(fy[i2]) &&
+                isfinite(fx[i3]) &&
+                isfinite(fy[i3])
+        ) || continue
         # accept either winding: swap to positive area (upstream guarantees CCW)
         area = _edge_function(fx[i1], fy[i1], fx[i2], fy[i2], fx[i3], fy[i3])
         if area < 0.0
@@ -54,9 +73,12 @@ function rasterize_mesh!(pix::Vector{NTuple{4,Float64}}, depthbuf::Vector{Float6
             area = -area
         end
         area == 0.0 && continue
-        x1 = fx[i1]; y1 = fy[i1]
-        x2 = fx[i2]; y2 = fy[i2]
-        x3 = fx[i3]; y3 = fy[i3]
+        x1 = fx[i1]
+        y1 = fy[i1]
+        x2 = fx[i2]
+        y2 = fy[i2]
+        x3 = fx[i3]
+        y3 = fy[i3]
         xmin = max(Int64(floor(min(x1, min(x2, x3)))), 1)
         xmax = min(Int64(ceil(max(x1, max(x2, x3)))), w)
         ymin = max(Int64(floor(min(y1, min(y2, y3)))), 1)
@@ -87,11 +109,13 @@ function rasterize_mesh!(pix::Vector{NTuple{4,Float64}}, depthbuf::Vector{Float6
                 b3 = max(w3, 0.0) / area
                 bs = b1 + b2 + b3
                 bs == 0.0 && continue
-                b1 /= bs; b2 /= bs; b3 /= bs
+                b1 /= bs
+                b2 /= bs
+                b3 /= bs
                 d = b1 * fz[i1] + b2 * fz[i2] + b3 * fz[i3]
                 k = px + (py - 1) * w
                 d <= depthbuf[k] || continue
-                cov >= 0.5 && (depthbuf[k] = d)   # only solid pixels occlude
+                cov >= 0.5 && (depthbuf[k] = d) # only solid pixels occlude
                 sr = b1 * fr[i1] + b2 * fr[i2] + b3 * fr[i3]
                 sg = b1 * fg[i1] + b2 * fg[i2] + b3 * fg[i3]
                 sb = b1 * fb[i1] + b2 * fb[i2] + b3 * fb[i3]
@@ -105,17 +129,20 @@ function rasterize_mesh!(pix::Vector{NTuple{4,Float64}}, depthbuf::Vector{Float6
                 # one mesh (e.g. overlapping arrows) — correct source-over
                 # in painter's order, like Cairo's successive patches.
                 dst = pix[k]
-                if abs(sr - dst[1]) < 0.004 && abs(sg - dst[2]) < 0.004 &&
-                   abs(sb - dst[3]) < 0.004
+                if abs(sr - dst[1]) < 0.004 &&
+                        abs(sg - dst[2]) < 0.004 &&
+                        abs(sb - dst[3]) < 0.004
                     sa > dst[4] && (pix[k] = (sr, sg, sb, sa))
                 else
                     da = dst[4]
                     outa = sa + da * (1.0 - sa)
                     if outa > 0.0
-                        pix[k] = ((sa * sr + da * dst[1] * (1.0 - sa)) / outa,
-                                  (sa * sg + da * dst[2] * (1.0 - sa)) / outa,
-                                  (sa * sb + da * dst[3] * (1.0 - sa)) / outa,
-                                  outa)
+                        pix[k] = (
+                            (sa * sr + da * dst[1] * (1.0 - sa)) / outa,
+                            (sa * sg + da * dst[2] * (1.0 - sa)) / outa,
+                            (sa * sb + da * dst[3] * (1.0 - sa)) / outa,
+                            outa,
+                        )
                     end
                 end
             end
@@ -134,10 +161,21 @@ path filled once: native antialiasing, no shared-edge seams, and a stream of
 through exact-coverage paths the same way. Gouraud/multi-color meshes go
 through the rasterizer + buffered-image blit.
 """
-function draw_mesh!(ctx, fx::Vector{Float64}, fy::Vector{Float64}, fz::Vector{Float64},
-                    fr::Vector{Float64}, fg::Vector{Float64}, fb::Vector{Float64},
-                    fa::Vector{Float64}, faces::Vector{Int64},
-                    x::Float64, y::Float64, w::Int64, h::Int64)
+function draw_mesh!(
+    ctx,
+    fx::Vector{Float64},
+    fy::Vector{Float64},
+    fz::Vector{Float64},
+    fr::Vector{Float64},
+    fg::Vector{Float64},
+    fb::Vector{Float64},
+    fa::Vector{Float64},
+    faces::Vector{Int64},
+    x::Float64,
+    y::Float64,
+    w::Int64,
+    h::Int64,
+)
     (w <= 0 || h <= 0) && return nothing
     uniform = true
     for i in 2:length(fr)
@@ -150,7 +188,7 @@ function draw_mesh!(ctx, fx::Vector{Float64}, fy::Vector{Float64}, fz::Vector{Fl
         draw_mesh_solid!(ctx, fx, fy, faces, x, y, fr[1], fg[1], fb[1], fa[1])
         return nothing
     end
-    pix = Vector{NTuple{4,Float64}}(undef, w * h)
+    pix = Vector{NTuple{4, Float64}}(undef, w * h)
     depthbuf = Vector{Float64}(undef, w * h)
     for k in 1:(w * h)
         pix[k] = (0.0, 0.0, 0.0, 0.0)
@@ -164,9 +202,18 @@ function draw_mesh!(ctx, fx::Vector{Float64}, fy::Vector{Float64}, fz::Vector{Fl
 end
 
 "One path, one fill: every finite face as a closed subpath, nonzero winding."
-function draw_mesh_solid!(ctx, fx::Vector{Float64}, fy::Vector{Float64},
-                          faces::Vector{Int64}, x::Float64, y::Float64,
-                          r::Float64, g::Float64, b::Float64, a::Float64)
+function draw_mesh_solid!(
+    ctx,
+    fx::Vector{Float64},
+    fy::Vector{Float64},
+    faces::Vector{Int64},
+    x::Float64,
+    y::Float64,
+    r::Float64,
+    g::Float64,
+    b::Float64,
+    a::Float64,
+)
     a <= 0.0 && return nothing
     begin_path(ctx)
     nfaces = div(length(faces), 3)
@@ -174,8 +221,14 @@ function draw_mesh_solid!(ctx, fx::Vector{Float64}, fy::Vector{Float64},
         i1 = faces[3 * fi - 2]
         i2 = faces[3 * fi - 1]
         i3 = faces[3 * fi]
-        (isfinite(fx[i1]) && isfinite(fy[i1]) && isfinite(fx[i2]) &&
-         isfinite(fy[i2]) && isfinite(fx[i3]) && isfinite(fy[i3])) || continue
+        (
+            isfinite(fx[i1]) &&
+                isfinite(fy[i1]) &&
+                isfinite(fx[i2]) &&
+                isfinite(fy[i2]) &&
+                isfinite(fx[i3]) &&
+                isfinite(fy[i3])
+        ) || continue
         move_to(ctx, x + fx[i1], y + fy[i1])
         line_to(ctx, x + fx[i2], y + fy[i2])
         line_to(ctx, x + fx[i3], y + fy[i3])

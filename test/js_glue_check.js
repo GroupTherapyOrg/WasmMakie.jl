@@ -40,7 +40,7 @@ let failures = 0;
 for (const spec of specs) {
   const fn = imports[spec.name];
   if (typeof fn !== 'function') { console.error('MISSING op: ' + spec.name); failures++; continue; }
-  const args = spec.params.map((p) => (p === 'I64' ? 0n : 0.5));
+  const args = spec.params.map((p) => (p === 'I64' ? 0n : p === 'EXTERNREF' ? 'x' : 0.5));
   let out;
   try { out = fn(...args); } catch (e) { console.error('THROWS: ' + spec.name + ' — ' + e.message); failures++; continue; }
   const wantBig = spec.ret === 'I64';

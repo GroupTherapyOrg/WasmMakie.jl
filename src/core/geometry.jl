@@ -22,23 +22,40 @@ end
 
 "4×4 matrix, column-major (matches GeometryBasics/Makie Mat4 layout)."
 struct Mat4
-    m::NTuple{16,Float64}
+    m::NTuple{16, Float64}
 end
 
 Base.getindex(A::Mat4, i::Integer, j::Integer) = A.m[(j - 1) * 4 + i]
 
-const MAT4_I = Mat4((1.0, 0.0, 0.0, 0.0,
-                     0.0, 1.0, 0.0, 0.0,
-                     0.0, 0.0, 1.0, 0.0,
-                     0.0, 0.0, 0.0, 1.0))
+const MAT4_I = Mat4((
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+))
 
 "Translation matrix (mirrors Makie.transformationmatrix(offset, scale))."
-function mat4_translation_scale(tx::Float64, ty::Float64, tz::Float64,
-                                sx::Float64, sy::Float64, sz::Float64)
-    return Mat4((sx, 0.0, 0.0, 0.0,
-                 0.0, sy, 0.0, 0.0,
-                 0.0, 0.0, sz, 0.0,
-                 tx, ty, tz, 1.0))
+function mat4_translation_scale(
+    tx::Float64,
+    ty::Float64,
+    tz::Float64,
+    sx::Float64,
+    sy::Float64,
+    sz::Float64,
+)
+    return Mat4((sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, sz, 0.0, tx, ty, tz, 1.0))
 end
 
 # WTGAP(9d411ad8ae24): `ntuple(f, 16)` with a closure stack-overflows the
@@ -57,10 +74,24 @@ function mat4_mul(A::Mat4, B::Mat4)
     c2 = col(4)
     c3 = col(8)
     c4 = col(12)
-    return Mat4((c1[1], c1[2], c1[3], c1[4],
-                 c2[1], c2[2], c2[3], c2[4],
-                 c3[1], c3[2], c3[3], c3[4],
-                 c4[1], c4[2], c4[3], c4[4]))
+    return Mat4((
+        c1[1],
+        c1[2],
+        c1[3],
+        c1[4],
+        c2[1],
+        c2[2],
+        c2[3],
+        c2[4],
+        c3[1],
+        c3[2],
+        c3[3],
+        c3[4],
+        c4[1],
+        c4[2],
+        c4[3],
+        c4[4],
+    ))
 end
 
 function mat4_vec4(A::Mat4, v::Vec4)

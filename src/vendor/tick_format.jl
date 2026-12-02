@@ -8,7 +8,7 @@
 # C-002 finding). Ryu writefixed/writeexp need WasmTarget overlays (plan
 # W-004) before this compiles to wasm.
 
-const MINUS_SIGN = "−"  # U+2212, as upstream
+const MINUS_SIGN = "−" # U+2212, as upstream
 
 """
     TickLabel(text, sup)
@@ -41,10 +41,16 @@ function _plain_label_precision(xs)
 end
 
 function _scientific_label_precision(xs)
-    ys = [
-        x == 0.0 ? 0.0 : round(10.0^(z = log10(abs(Float64(x))); z - floor(z)); sigdigits = 15)
-            for x in xs if isfinite(x)
-    ]
+    ys = Float64[]
+    for x in xs
+        isfinite(x) || continue
+        if x == 0.0
+            push!(ys, 0.0)
+        else
+            z = log10(abs(Float64(x)))
+            push!(ys, round(10.0^(z - floor(z)); sigdigits = 15))
+        end
+    end
     return _plain_label_precision(ys)
 end
 
@@ -52,7 +58,7 @@ end
 # String*SubString concatenation trap in wasm — build the minus-prefixed
 # string from bytes (the proven overlay materialization pattern).
 function _prepend_minus(rest_from::AbstractString, skip_first::Bool)
-    out = UInt8[0xe2, 0x88, 0x92]  # U+2212 MINUS_SIGN
+    out = UInt8[0xe2, 0x88, 0x92] # U+2212 MINUS_SIGN
     cu = codeunits(rest_from)
     i = skip_first ? 2 : 1
     while i <= length(cu)
@@ -62,7 +68,9 @@ function _prepend_minus(rest_from::AbstractString, skip_first::Bool)
     return String(out)
 end
 
-_replace_leading_hyphen(s::AbstractString) = startswith(s, '-') ? _prepend_minus(s, true) : String(s)
+_replace_leading_hyphen(s::AbstractString) = startswith(s, '-') ?
+    _prepend_minus(s, true) :
+    String(s)
 
 # WTGAP(dd8864a83097): explicit kwarg-forwarding calls to this function trap
 # in wasm (defaulted calls are fine) — positional signature instead.
@@ -91,17 +99,52 @@ function _split_scientific(x::AbstractFloat, precision::Integer)
     return _replace_leading_hyphen(base), exponent
 end
 
-_strip_trailing_zeros(s::AbstractString) = '.' in s ? String(rstrip(rstrip(s, '0'), '.')) : String(s)
+function _strip_trailing_zeros(s::AbstractString)
+    cu = codeunits(s)
+    has_dot = false
+    for b in cu
+        b == UInt8('.') && (has_dot = true; break)
+    end
+    has_dot || return String(s)
+    last_i = length(cu)
+    while last_i >= 1 && cu[last_i] == UInt8('0')
+        last_i -= 1
+    end
+    if last_i >= 1 && cu[last_i] == UInt8('.')
+        last_i -= 1
+    end
+    out = Vector{UInt8}(undef, last_i)
+    for i in 1:last_i
+        out[i] = cu[i]
+    end
+    return String(out)
+end
 
 function _has_only_zero_fraction(base::AbstractString)
-    dot_idx = findfirst('.', base)
-    dot_idx === nothing && return true
-    return all(==('0'), @view base[nextind(base, dot_idx):end])
+    cu = codeunits(base)
+    dot_i = 0
+    for i in 1:length(cu)
+        if cu[i] == UInt8('.')
+            dot_i = i
+            break
+        end
+    end
+    dot_i == 0 && return true
+    for i in (dot_i + 1):length(cu)
+        cu[i] == UInt8('0') || return false
+    end
+    return true
 end
 
 function _pick_label_style(xs)
     isempty(xs) && return :plain
-    x_min, x_max = extrema(xs)
+    x_min = Float64(xs[1])
+    x_max = Float64(xs[1])
+    for i in 2:length(xs)
+        v = Float64(xs[i])
+        v < x_min && (x_min = v)
+        v > x_max && (x_max = v)
+    end
     return (x_max != x_min && abs(log10(x_max - x_min)) > 4) ? :scientific : :plain
 end
 
@@ -123,7 +166,7 @@ function format_ticks_auto(xs::AbstractArray{<:AbstractFloat})
     end
 
     precision = _scientific_label_precision(xs)
-    pairs = Union{Nothing,Tuple{String,Int}}[]
+    pairs = Union{Nothing, Tuple{String, Int}}[]
     for x in xs
         if iszero(x)
             push!(pairs, nothing)
@@ -147,7 +190,9 @@ function format_ticks_auto(xs::AbstractArray{<:AbstractFloat})
         else
             base, exponent = p
             base_clean = can_strip ? _strip_trailing_zeros(base) : base
-            exp_str = exponent < 0 ? _prepend_minus(string(-exponent), false) : string(exponent)
+            exp_str = exponent < 0 ?
+                _prepend_minus(string(-exponent), false) :
+                string(exponent)
             push!(out, TickLabel(base_clean * "×10", exp_str))
         end
     end

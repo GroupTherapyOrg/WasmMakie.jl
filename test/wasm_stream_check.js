@@ -26,10 +26,17 @@ for (const k of Object.keys(base)) {
 // declare an `io` write bridge (unused by these kernels). Opt into the JS
 // String Builtins and stub io so instantiation succeeds.
 const io = new Proxy({}, { get: () => () => 0 });
+const dart = {
+  stackTraceGetCurrent: () => new Error().stack || '',
+  stackTraceToString: (t) => String(t),
+  print: (s) => console.log(s),
+  stringFromAsciiBytes: () => '',
+  stringFromCharCodeArray: () => '',
+};
 (async () => {
   const { instance } = await WebAssembly.instantiate(
     fs.readFileSync(wasmPath),
-    { canvas2d: wrapped, Math: { pow: Math.pow }, io },
+    { canvas2d: wrapped, dart, Math: { pow: Math.pow }, io },
     { builtins: ['js-string'] },
   );
   try { instance.exports[exportName](); } catch (e) {

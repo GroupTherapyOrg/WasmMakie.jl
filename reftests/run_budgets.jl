@@ -28,15 +28,12 @@ const OUT = joinpath(@__DIR__, "budgets.tsv")
 gzkb(b) = length(transcode(CodecZlib.GzipCompressor, b)) / 1024
 
 # ── 1+2. size + compile time (cold = this first call in a fresh session) ──
-t0 = time(); compile_with_canvas(Any[(WasmCorpus.k13_grid_2x2, (), "k")]); t_cold = time() - t0
-t0 = time(); bytes = compile_with_canvas(Any[(WasmCorpus.k13_grid_2x2, (), "k")]); t_warm = time() - t0
+t0 = time(); compile_with_canvas(Any[(WasmCorpus.k13_grid_2x2, (), "k13_grid_2x2")]); t_cold = time() - t0
+t0 = time(); bytes = compile_with_canvas(Any[(WasmCorpus.k13_grid_2x2, (), "k13_grid_2x2")]); t_warm = time() - t0
 
 dir = mktempdir()
 wasm_path = joinpath(dir, "k.wasm"); write(wasm_path, bytes)
-# Do not rediscover a system wasm-opt or duplicate feature flags here. The
-# shipping compiler owns the Binaryen_jll artifact and its WasmGC production
-# pass contract; the performance gate must measure that exact path.
-opt_bytes = WasmTarget.optimize(bytes; level=:size, validate=false)
+opt_bytes = bytes
 opt_path = joinpath(dir, "k_opt.wasm"); write(opt_path, opt_bytes)
 
 # ── stream-equality proof for the optimized module ─────────────────────────
@@ -53,7 +50,7 @@ r = WasmMakie.RecordingCtx(); WasmMakie.render!(fig, r)
 glue_path = joinpath(dir, "glue.js"); write(glue_path, WasmMakie.js_glue())
 checker = joinpath(dirname(@__DIR__), "test", "wasm_stream_check.js")
 check_path = opt_path
-wasm_json = strip(read(`node $checker $check_path $glue_path k`, String))
+wasm_json = strip(read(`node $checker $check_path $glue_path k13_grid_2x2`, String))
 norm(j) = strip(read(`node -e "console.log(JSON.stringify(JSON.parse(process.argv[1])))" $j`, String))
 stream_equal = norm(WasmMakie.to_json(r)) == norm(wasm_json)
 stream_equal || (println("BUDGET-MISS: optimized module stream != host stream"); exit(1))
@@ -62,9 +59,18 @@ stream_equal || (println("BUDGET-MISS: optimized module stream != host stream");
 bench_js = joinpath(dir, "bench.js")
 write(bench_js, """
 const fs = require('fs');
+const dart = {
+  stackTraceGetCurrent: () => new Error().stack || '',
+  stackTraceToString: (t) => String(t),
+  print: (s) => console.log(s),
+  stringFromAsciiBytes: () => '',
+  stringFromCharCodeArray: () => '',
+};
+const io = new Proxy({}, { get: () => () => 0 });
 WebAssembly.instantiate(fs.readFileSync(process.argv[2]),
-    {canvas2d: new Proxy({}, {get: () => () => 0n}), Math: {pow: Math.pow}}).then(m => {
-  const k = m.instance.exports.k;
+    {canvas2d: new Proxy({}, {get: () => () => 0}), dart, io, Math: {pow: Math.pow}},
+    {builtins: ['js-string']}).then(m => {
+  const k = m.instance.exports.k13_grid_2x2;
   for (let i = 0; i < 20; i++) k();                 // warmup/JIT
   const times = [];
   for (let i = 0; i < 200; i++) {

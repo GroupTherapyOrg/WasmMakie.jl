@@ -28,7 +28,7 @@ struct GlyphExtent
     font_ascent::Float64  # fontBoundingBoxAscent — FreeType ascender analog
     font_descent::Float64 # fontBoundingBoxDescent — −descender analog
     font_height::Float64  # FreeType height/units_per_EM (Makie lineheight base);
-                          # measured mode approximates with ascent+descent
+    # measured mode approximates with ascent+descent
 end
 
 "Reference pixel size glyphs are measured at (metrics scale linearly)."
@@ -42,8 +42,10 @@ end
 ExtentProvider() = ExtentProvider(Int64[], GlyphExtent[])
 
 # codepoint (21 bits) | fam<<24 | weight<<36 | italic<<52
-_extent_key(cp::Int64, fam::Int64, weight::Int64, italic::Int64) =
-    cp | (fam << 24) | (weight << 36) | (italic << 52)
+_extent_key(cp::Int64, fam::Int64, weight::Int64, italic::Int64) = cp |
+    (fam << 24) |
+    (weight << 36) |
+    (italic << 52)
 
 """
     glyph_extent!(p::ExtentProvider, ctx, cp, fam, weight, italic) -> GlyphExtent
@@ -51,8 +53,14 @@ _extent_key(cp::Int64, fam::Int64, weight::Int64, italic::Int64) =
 The cached per-glyph extent (normalized per font-size unit). Cache miss
 measures through `ctx` at `EXTENT_REF_SIZE` — see the ctx-state caveat above.
 """
-function glyph_extent!(p::ExtentProvider, ctx, cp::Int64, fam::Int64,
-                       weight::Int64, italic::Int64)
+function glyph_extent!(
+    p::ExtentProvider,
+    ctx,
+    cp::Int64,
+    fam::Int64,
+    weight::Int64,
+    italic::Int64,
+)
     key = _extent_key(cp, fam, weight, italic)
     n = length(p.keys)
     i = 1
@@ -72,10 +80,16 @@ function glyph_extent!(p::ExtentProvider, ctx, cp::Int64, fam::Int64,
     r = measure_text_buf_right(ctx)
     fa = measure_text_buf_font_ascent(ctx)
     fd = measure_text_buf_font_descent(ctx)
-    g = GlyphExtent(w / EXTENT_REF_SIZE, a / EXTENT_REF_SIZE, d / EXTENT_REF_SIZE,
-                    l / EXTENT_REF_SIZE, r / EXTENT_REF_SIZE,
-                    fa / EXTENT_REF_SIZE, fd / EXTENT_REF_SIZE,
-                    (fa + fd) / EXTENT_REF_SIZE)
+    g = GlyphExtent(
+        w / EXTENT_REF_SIZE,
+        a / EXTENT_REF_SIZE,
+        d / EXTENT_REF_SIZE,
+        l / EXTENT_REF_SIZE,
+        r / EXTENT_REF_SIZE,
+        fa / EXTENT_REF_SIZE,
+        fd / EXTENT_REF_SIZE,
+        (fa + fd) / EXTENT_REF_SIZE,
+    )
     push!(p.keys, key)
     push!(p.extents, g)
     return g
@@ -88,8 +102,15 @@ Sum of cached per-glyph advances scaled to `size`, in px. NOTE: per-glyph
 sums carry no kerning — canvas `measureText` cannot expose pairs. The T-004
 FreeType tables add kerning; Makie's own layouting is per-glyph too.
 """
-function text_advance!(p::ExtentProvider, ctx, cps::Vector{Int64}, size::Float64,
-                       fam::Int64, weight::Int64, italic::Int64)
+function text_advance!(
+    p::ExtentProvider,
+    ctx,
+    cps::Vector{Int64},
+    size::Float64,
+    fam::Int64,
+    weight::Int64,
+    italic::Int64,
+)
     total = 0.0
     for cp in cps
         total += glyph_extent!(p, ctx, cp, fam, weight, italic).hadvance
@@ -104,8 +125,15 @@ end
 Tight line box for one run of codepoints at `size` px: summed advances ×
 size, max ink ascent/descent × size.
 """
-function string_extent!(p::ExtentProvider, ctx, cps::Vector{Int64}, size::Float64,
-                        fam::Int64, weight::Int64, italic::Int64)
+function string_extent!(
+    p::ExtentProvider,
+    ctx,
+    cps::Vector{Int64},
+    size::Float64,
+    fam::Int64,
+    weight::Int64,
+    italic::Int64,
+)
     w = 0.0
     asc = 0.0
     desc = 0.0

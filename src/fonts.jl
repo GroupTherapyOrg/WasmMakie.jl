@@ -38,19 +38,26 @@ function _base64encode(bytes::Vector{UInt8})
     i = 1
     while i + 2 <= n
         v = (UInt32(bytes[i]) << 16) | (UInt32(bytes[i + 1]) << 8) | UInt32(bytes[i + 2])
-        out[o] = _B64[((v >> 18) & 0x3f) + 1]; out[o + 1] = _B64[((v >> 12) & 0x3f) + 1]
-        out[o + 2] = _B64[((v >> 6) & 0x3f) + 1]; out[o + 3] = _B64[(v & 0x3f) + 1]
-        o += 4; i += 3
+        out[o] = _B64[((v >> 18) & 0x3f) + 1]
+        out[o + 1] = _B64[((v >> 12) & 0x3f) + 1]
+        out[o + 2] = _B64[((v >> 6) & 0x3f) + 1]
+        out[o + 3] = _B64[(v & 0x3f) + 1]
+        o += 4
+        i += 3
     end
     rem = n - i + 1
     if rem == 1
         v = UInt32(bytes[i]) << 16
-        out[o] = _B64[((v >> 18) & 0x3f) + 1]; out[o + 1] = _B64[((v >> 12) & 0x3f) + 1]
-        out[o + 2] = UInt8('='); out[o + 3] = UInt8('=')
+        out[o] = _B64[((v >> 18) & 0x3f) + 1]
+        out[o + 1] = _B64[((v >> 12) & 0x3f) + 1]
+        out[o + 2] = UInt8('=')
+        out[o + 3] = UInt8('=')
     elseif rem == 2
         v = (UInt32(bytes[i]) << 16) | (UInt32(bytes[i + 1]) << 8)
-        out[o] = _B64[((v >> 18) & 0x3f) + 1]; out[o + 1] = _B64[((v >> 12) & 0x3f) + 1]
-        out[o + 2] = _B64[((v >> 6) & 0x3f) + 1]; out[o + 3] = UInt8('=')
+        out[o] = _B64[((v >> 18) & 0x3f) + 1]
+        out[o + 1] = _B64[((v >> 12) & 0x3f) + 1]
+        out[o + 2] = _B64[((v >> 6) & 0x3f) + 1]
+        out[o + 3] = UInt8('=')
     end
     return String(out)
 end
@@ -69,8 +76,11 @@ function font_faces_json()
         bytes = read(joinpath(FONTS_DIR, file))
         b64 = _base64encode(bytes)
         url = "data:$(_font_mime(file));base64,$(b64)"
-        push!(entries, "{\"family\":\"$(family)\",\"weight\":$(weight)," *
-                       "\"style\":\"$(style)\",\"url\":\"$(url)\"}")
+        push!(
+            entries,
+            "{\"family\":\"$(family)\",\"weight\":$(weight)," *
+                "\"style\":\"$(style)\",\"url\":\"$(url)\"}",
+        )
     end
     return "[" * join(entries, ",") * "]"
 end

@@ -1,7 +1,10 @@
 # VENDORED (generated) from Makie v0.24.11 to_colormap(:viridis)
 # (ColorSchemes viridis, 256 entries as Float64 quadruples).
 # License: MIT (see VENDORED.md). Regenerate via the C-004 script.
-const VIRIDIS = NTuple{4,Float64}[
+const VIRIDIS = NTuple{
+    4,
+    Float64,
+}[
     (0.26700401306152344, 0.004873999860137701, 0.3294149935245514, 1.0),
     (0.26851001381874084, 0.009604999795556068, 0.3354269862174988, 1.0),
     (0.2699440121650696, 0.014624999836087227, 0.34137898683547974, 1.0),

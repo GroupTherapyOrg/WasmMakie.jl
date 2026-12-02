@@ -78,27 +78,33 @@ function fallback_ticks(x_min::T, x_max::T, k_min, k_max, strict_span) where {T}
     end
 end
 
-_log_base(scale::Symbol)::Float64 =
-    scale === :ln ? Float64(ℯ) : scale === :log2 ? 2.0 : 10.0
-_is_log_scale(scale::Symbol)::Bool =
-    scale === :ln || scale === :log2 || scale === :log10
+_log_base(scale::Symbol)::Float64 = scale === :ln ?
+    Float64(ℯ) :
+    scale === :log2 ? 2.0 : 10.0
+_is_log_scale(scale::Symbol)::Bool = scale === :ln || scale === :log2 || scale === :log10
 
 Base.@constprop :none function optimize_ticks(
-        x_min::Float64,
-        x_max::Float64;
-        extend_ticks::Bool = false,
-        Q::Vector{Tuple{Float64,Float64}} = [(1.0, 1.0), (5.0, 0.9), (2.0, 0.7), (2.5, 0.5), (3.0, 0.2)],
-        k_min::Integer = 2,
-        k_max::Integer = 10,
-        k_ideal::Integer = 5,
-        granularity_weight::Float64 = 1 / 4,
-        simplicity_weight::Float64 = 1 / 6,
-        coverage_weight::Float64 = 1 / 3,
-        niceness_weight::Float64 = 1 / 4,
-        strict_span::Bool = true,
-        span_buffer::Float64 = 0.0,
-        scale::Symbol = :identity,
-    )
+    x_min::Float64,
+    x_max::Float64;
+    extend_ticks::Bool = false,
+    Q::Vector{Tuple{Float64, Float64}} = [
+        (1.0, 1.0),
+        (5.0, 0.9),
+        (2.0, 0.7),
+        (2.5, 0.5),
+        (3.0, 0.2),
+    ],
+    k_min::Integer = 2,
+    k_max::Integer = 10,
+    k_ideal::Integer = 5,
+    granularity_weight::Float64 = 1 / 4,
+    simplicity_weight::Float64 = 1 / 6,
+    coverage_weight::Float64 = 1 / 3,
+    niceness_weight::Float64 = 1 / 4,
+    strict_span::Bool = true,
+    span_buffer::Float64 = 0.0,
+    scale::Symbol = :identity,
+)
     rtol = 1000.0 * eps(Float64)
     if isapprox(x_min, x_max, rtol = rtol)
         return fallback_ticks(x_min, x_max, k_min, k_max, strict_span)
@@ -114,9 +120,23 @@ Base.@constprop :none function optimize_ticks(
     for i in 1:2
         sspan = i == 1 ? strict_span : false
         high_score, best, min_best, max_best = optimize_ticks_typed(
-            x_min, x_max, extend_ticks, Qv, Qs, k_min, k_max, k_ideal,
-            granularity_weight, simplicity_weight, coverage_weight, niceness_weight,
-            sspan, span_buffer, is_log_scale, base_float, base,
+            x_min,
+            x_max,
+            extend_ticks,
+            Qv,
+            Qs,
+            k_min,
+            k_max,
+            k_ideal,
+            granularity_weight,
+            simplicity_weight,
+            coverage_weight,
+            niceness_weight,
+            sspan,
+            span_buffer,
+            is_log_scale,
+            base_float,
+            base,
         )
 
         if isinf(high_score)
@@ -135,16 +155,29 @@ end
 # inference into unbounded recursion (compiler StackOverflow observed when
 # called with literal kwargs); upstream avoids it only by luck of call sites.
 Base.@constprop :none function optimize_ticks_typed(
-        x_min::F, x_max::F, extend_ticks, Qv, Qs, k_min, k_max, k_ideal,
-        granularity_weight::F, simplicity_weight::F, coverage_weight::F,
-        niceness_weight::F, strict_span, span_buffer, is_log_scale,
-        base_float::F, base::Integer,
-    ) where {F <: AbstractFloat}
+    x_min::F,
+    x_max::F,
+    extend_ticks,
+    Qv,
+    Qs,
+    k_min,
+    k_max,
+    k_ideal,
+    granularity_weight::F,
+    simplicity_weight::F,
+    coverage_weight::F,
+    niceness_weight::F,
+    strict_span,
+    span_buffer,
+    is_log_scale,
+    base_float::F,
+    base::Integer,
+) where {F <: AbstractFloat}
     xspan = x_max - x_min
 
     z = bounding_order_of_magnitude(xspan, base_float)
 
-    max_post = 0  # WTGAP: generator-maximum → loop
+    max_post = 0 # WTGAP: generator-maximum → loop
     for q in Qv
         pd = postdecimal_digits(q)
         pd > max_post && (max_post = pd)
@@ -170,7 +203,8 @@ Base.@constprop :none function optimize_ticks_typed(
         while 2k_max * base_float^(z + 1) > xspan
             sigdigits = max(1, num_digits - z)
             for k in k_min:(2k_max)
-                for qi in 1:length(Qv)  # WTGAP: zip iteration → indexed loop
+                for qi in 1:length(Qv)
+                    # WTGAP: zip iteration → indexed loop
                     q = Qv[qi]
                     qscore = Qs[qi]
                     tickspan = q * base_float^z
@@ -233,8 +267,7 @@ Base.@constprop :none function optimize_ticks_typed(
                             F(0)
                         end
 
-                        score =
-                            granularity_weight * g +
+                        score = granularity_weight * g +
                             simplicity_weight * s +
                             coverage_weight * c +
                             niceness_weight * qscore
@@ -249,7 +282,8 @@ Base.@constprop :none function optimize_ticks_typed(
                         if score > high_score && (k_min ≤ len ≤ k_max)
                             viewmin_best, viewmax_best = viewmin, viewmax
                             high_score, len_S_best = score, len
-                            for ci in 1:len  # WTGAP: copyto!+view → loop
+                            for ci in 1:len
+                                # WTGAP: copyto!+view → loop
                                 S_best[ci] = S[ci]
                             end
                         end
@@ -284,9 +318,23 @@ function wilkinson_ticks_default(x_min::Float64, x_max::Float64)
     for i in 1:2
         sspan = i == 1 ? true : false
         high_score, best, _, _ = optimize_ticks_typed(
-            x_min, x_max, false, Qv, Qs, 3, 10, 5,
-            0.25, 1.0 / 6.0, 1.0 / 3.0, 0.25,
-            sspan, 0.0, false, 10.0, 10,
+            x_min,
+            x_max,
+            false,
+            Qv,
+            Qs,
+            3,
+            10,
+            5,
+            0.25,
+            1.0 / 6.0,
+            1.0 / 3.0,
+            0.25,
+            sspan,
+            0.0,
+            false,
+            10.0,
+            10,
         )
         if isinf(high_score)
             if !sspan

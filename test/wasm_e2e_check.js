@@ -30,8 +30,16 @@ const factory = new Function(glueSrc + '\nreturn canvas2d_imports;')();
   try {
     // js-string builtin (text) + io write bridge are part of WasmTarget's
     // import surface; opt into the builtins and stub io so any module loads.
+    const dart = {
+      stackTraceGetCurrent: () => new Error().stack || '',
+      stackTraceToString: (t) => String(t),
+      print: (s) => console.log(s),
+      stringFromAsciiBytes: () => '',
+      stringFromCharCodeArray: () => '',
+    };
     ({ instance } = await WebAssembly.instantiate(bytes, {
       canvas2d: factory(loggingCtx),
+      dart,
       Math: { pow: Math.pow },
       io: new Proxy({}, { get: () => () => 0 }),
     }, { builtins: ['js-string'] }));

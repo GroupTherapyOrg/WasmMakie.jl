@@ -25,19 +25,29 @@ struct WasmCtx <: AbstractCtx end
 
 struct Command
     op::Symbol
-    fargs::Vector{Float64}  # Float64 args, declaration order
-    iargs::Vector{Int64}    # Int64 args, declaration order
+    fargs::Vector{Float64} # Float64 args, declaration order
+    iargs::Vector{Int64}   # Int64 args, declaration order
+    sargs::Vector{String}  # String/WasmExternRef args, declaration order
 end
 
-Base.:(==)(a::Command, b::Command) =
-    a.op === b.op && a.fargs == b.fargs && a.iargs == b.iargs
+Command(op::Symbol, fargs::Vector{Float64}, iargs::Vector{Int64}) = Command(
+    op,
+    fargs,
+    iargs,
+    String[],
+)
+
+Base.:(==)(a::Command, b::Command) = a.op === b.op &&
+    a.fargs == b.fargs &&
+    a.iargs == b.iargs &&
+    a.sargs == b.sargs
 
 mutable struct RecordingCtx <: AbstractCtx
     commands::Vector{Command}
     # tracked state for deterministic value-op stand-ins
     buf_len::Int64
     font_size::Float64
-    next_gradient_id::Int64  # mirrors the glue's sequential handle ids
+    next_gradient_id::Int64 # mirrors the glue's sequential handle ids
     # fixed stand-in metrics (see T-004 for the path to real-metric parity)
     char_width_ratio::Float64
     ascent_ratio::Float64
@@ -47,41 +57,101 @@ mutable struct RecordingCtx <: AbstractCtx
     dpr::Float64
 end
 
-RecordingCtx(; canvas_w = 640.0, canvas_h = 480.0) =
-    RecordingCtx(Command[], 0, 10.0, 0, 0.55, 0.8, 0.2, canvas_w, canvas_h, 1.0)
+RecordingCtx(; canvas_w = 640.0, canvas_h = 480.0) = RecordingCtx(
+    Command[],
+    0,
+    10.0,
+    0,
+    0.55,
+    0.8,
+    0.2,
+    canvas_w,
+    canvas_h,
+    1.0,
+)
 
 # Ops with hand-written RecordingCtx methods (stateful or value-returning).
 const _SPECIAL_RECORDING_OPS = (
-    :set_font, :text_buf_clear, :text_buf_push,
-    :gradient_linear_new, :gradient_clear_all,
-    :measure_text_buf_width, :measure_text_buf_ascent, :measure_text_buf_descent,
-    :measure_text_buf_left, :measure_text_buf_right,
-    :measure_text_buf_font_ascent, :measure_text_buf_font_descent,
-    :width, :height, :device_pixel_ratio,
+    :set_font,
+    :text_buf_clear,
+    :text_buf_push,
+    :gradient_linear_new,
+    :gradient_clear_all,
+    :measure_text_buf_width,
+    :measure_text_buf_ascent,
+    :measure_text_buf_descent,
+    :measure_text_buf_left,
+    :measure_text_buf_right,
+    :measure_text_buf_font_ascent,
+    :measure_text_buf_font_descent,
+    :measure_text_str_width,
+    :width,
+    :height,
+    :device_pixel_ratio,
 )
 
 for op in CANVAS_OPS
     fname = op.name
     stub = Symbol(:canvas_, op.name)
-    argnames = [first(p) for p in op.args]
-    argexprs = [Expr(:(::), a, T) for (a, T) in op.args]
+    # WasmExternRef params accept Julia `String` at the ctx boundary and
+    # convert via `WasmTarget.to_js_string` on WasmCtx.
+    ctx_argexprs = [
+        Expr(:(::), a, T === WasmTarget.WasmExternRef ? String : T)
+        for (a, T) in op.args
+    ]
+    wasm_call_args = [
+        T === WasmTarget.WasmExternRef ? :(WasmTarget.to_js_string($a)) : a
+        for (a, T) in op.args
+    ]
     fnames = [a for (a, T) in op.args if T === Float64]
     inames = [a for (a, T) in op.args if T === Int64]
+    snames = [a for (a, T) in op.args if T === WasmTarget.WasmExternRef]
 
-    # WasmCtx: forward to the stub (becomes the wasm import call)
-    @eval $fname(::WasmCtx, $(argexprs...)) = $stub($(argnames...))
+    # WasmCtx: forward to the ccall stub (becomes the wasm import call).
+    # Ops taking WasmExternRef convert Julia Strings via WasmTarget.to_js_string
+    # inside WasmTarget.METHOD_TABLE so native host calls (e.g. host-side
+    # reactive signal analysis) remain safe no-ops.
+    if isempty(snames)
+        @eval $fname(::WasmCtx, $(ctx_argexprs...)) = $stub($(wasm_call_args...))
+    else
+        zero_val = op.ret === Float64 ? 0.0 : Int64(0)
+        @eval @noinline function $fname(::WasmCtx, $(ctx_argexprs...))::$(op.ret)
+            _WASM_HOST_SINK[] = Int64(0)
+            return $zero_val
+        end
+        @eval Base.Experimental.@overlay WasmTarget.METHOD_TABLE function $fname(
+            ::WasmCtx,
+            $(ctx_argexprs...),
+        )::$(op.ret)
+            return $stub($(wasm_call_args...))
+        end
+    end
 
     # RecordingCtx: record (special ops are hand-written below)
     if !(fname in _SPECIAL_RECORDING_OPS)
-        @eval function $fname(ctx::RecordingCtx, $(argexprs...))
-            push!(ctx.commands, Command($(QuoteNode(fname)), Float64[$(fnames...)], Int64[$(inames...)]))
+        @eval function $fname(ctx::RecordingCtx, $(ctx_argexprs...))
+            push!(
+                ctx.commands,
+                Command(
+                    $(QuoteNode(fname)),
+                    Float64[$(fnames...)],
+                    Int64[$(inames...)],
+                    String[$(snames...)],
+                ),
+            )
             return Int64(0)
         end
     end
 end
 
 # ── stateful recording ops ──────────────────────────────────────────────
-function set_font(ctx::RecordingCtx, fam::Int64, size::Float64, weight::Int64, italic::Int64)
+function set_font(
+    ctx::RecordingCtx,
+    fam::Int64,
+    size::Float64,
+    weight::Int64,
+    italic::Int64,
+)
     push!(ctx.commands, Command(:set_font, Float64[size], Int64[fam, weight, italic]))
     ctx.font_size = size
     return Int64(0)
@@ -99,7 +169,13 @@ function text_buf_push(ctx::RecordingCtx, cp::Int64)
     return Int64(0)
 end
 
-function gradient_linear_new(ctx::RecordingCtx, x0::Float64, y0::Float64, x1::Float64, y1::Float64)
+function gradient_linear_new(
+    ctx::RecordingCtx,
+    x0::Float64,
+    y0::Float64,
+    x1::Float64,
+    y1::Float64,
+)
     push!(ctx.commands, Command(:gradient_linear_new, Float64[x0, y0, x1, y1], Int64[]))
     id = ctx.next_gradient_id
     ctx.next_gradient_id += 1
@@ -113,6 +189,11 @@ function gradient_clear_all(ctx::RecordingCtx)
 end
 
 # ── value-returning recording ops (deterministic stand-ins) ─────────────
+function measure_text_str_width(ctx::RecordingCtx, s::String)
+    push!(ctx.commands, Command(:measure_text_str_width, Float64[], Int64[], String[s]))
+    return ctx.char_width_ratio * ctx.font_size * length(s)
+end
+
 function measure_text_buf_width(ctx::RecordingCtx)
     push!(ctx.commands, Command(:measure_text_buf_width, Float64[], Int64[]))
     return ctx.char_width_ratio * ctx.font_size * ctx.buf_len
@@ -167,11 +248,35 @@ function device_pixel_ratio(ctx::RecordingCtx)
 end
 
 # ── serialization (for assets/replay.js and the harness) ────────────────
-const OP_TABLE = Dict{Symbol,CanvasOp}(op.name => op for op in CANVAS_OPS)
+const OP_TABLE = Dict{Symbol, CanvasOp}(op.name => op for op in CANVAS_OPS)
 
 function _json_num(x::Float64)
     isfinite(x) || throw(ArgumentError("non-finite canvas arg: $x"))
     return string(x)
+end
+
+function _json_str(s::String)
+    io = IOBuffer()
+    write(io, '"')
+    for c in s
+        if c == '"'
+            write(io, "\\\"")
+        elseif c == '\\'
+            write(io, "\\\\")
+        elseif c == '\n'
+            write(io, "\\n")
+        elseif c == '\r'
+            write(io, "\\r")
+        elseif c == '\t'
+            write(io, "\\t")
+        elseif codepoint(c) < 0x20
+            write(io, "\\u00", string(UInt8(codepoint(c)); base = 16, pad = 2))
+        else
+            write(io, c)
+        end
+    end
+    write(io, '"')
+    return String(take!(io))
 end
 
 """
@@ -179,7 +284,8 @@ end
 
 Serialize a command stream as a JSON array of `{"op": name, "args": [...]}`
 objects, args interleaved back into declaration order (the ops table defines
-which positions are Int64 vs Float64). Consumed by `assets/replay.js`.
+which positions are Int64, Float64, or String/WasmExternRef). Consumed by
+`assets/replay.js`.
 """
 function to_json(cmds::Vector{Command})
     parts = String[]
@@ -206,19 +312,27 @@ function to_json(cmds::Vector{Command})
                         bytes[k] = UInt8(clamp(v, 0, 255))
                     end
                 end
-                push!(parts, "{\"op\":\"img_buf_push_rgba_b64\",\"args\":[\"$(Base64.base64encode(bytes))\"]}")
+                push!(
+                    parts,
+                    "{\"op\":\"img_buf_push_rgba_b64\",\"args\":[\"$(Base64.base64encode(bytes))\"]}",
+                )
                 i = j
                 continue
             end
         end
         op = OP_TABLE[c.op]
         vals = String[]
-        fi, ii = 1, 1
+        fi, ii, si = 1, 1, 1
         for (_, T) in op.args
             if T === Float64
-                push!(vals, _json_num(c.fargs[fi])); fi += 1
+                push!(vals, _json_num(c.fargs[fi]))
+                fi += 1
+            elseif T === Int64
+                push!(vals, string(c.iargs[ii]))
+                ii += 1
             else
-                push!(vals, string(c.iargs[ii])); ii += 1
+                push!(vals, _json_str(c.sargs[si]))
+                si += 1
             end
         end
         push!(parts, "{\"op\":\"$(c.op)\",\"args\":[$(join(vals, ","))]}")

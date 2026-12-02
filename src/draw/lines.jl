@@ -8,7 +8,7 @@
 #
 # Closed-world discipline applies to this file: concrete types only.
 
-const NO_DASH = Float64[]  # empty pattern = solid (host-side use only)
+const NO_DASH = Float64[] # empty pattern = solid (host-side use only)
 # WTGAP(bec011ff5ba2, was ffd3d052c6a4 — partially fixed v0.3.1): reading a
 # const-global's length now works compiled (W-001 guard pins it), but
 # PASSING the const vector into callees still traps — compiled paths keep
@@ -43,8 +43,13 @@ function linestyle_to_pattern(linestyle::Vector{Float64}, linewidth::Float64)
     return pattern
 end
 
-function set_line_style!(ctx, pattern::Vector{Float64}, linecap::Int64,
-                         joinstyle::Int64, miter_limit::Float64)
+function set_line_style!(
+    ctx,
+    pattern::Vector{Float64},
+    linecap::Int64,
+    joinstyle::Int64,
+    miter_limit::Float64,
+)
     if isempty(pattern)
         set_line_dash4(ctx, 0.0, 0.0, 0.0, 0.0, Int64(0))
     else
@@ -60,13 +65,14 @@ function set_line_style!(ctx, pattern::Vector{Float64}, linecap::Int64,
     return nothing
 end
 
-_isnan2(p::NTuple{2,Float64}) = isnan(p[1]) || isnan(p[2])
-_approx2(a::NTuple{2,Float64}, b::NTuple{2,Float64}) = isapprox(a[1], b[1]) && isapprox(a[2], b[2])
+_isnan2(p::NTuple{2, Float64}) = isnan(p[1]) || isnan(p[2])
+_approx2(a::NTuple{2, Float64}, b::NTuple{2, Float64}) = isapprox(a[1], b[1]) &&
+    isapprox(a[2], b[2])
 
 # Translated from CairoMakie `draw_single_lines`: NaN-segmented polyline.
 # WASM-DIVERGENCE: Cairo's stroke() clears the path; canvas keeps it — so each
 # run opens with an explicit begin_path instead of relying on implicit clears.
-function draw_single_lines!(ctx, positions::Vector{NTuple{2,Float64}})
+function draw_single_lines!(ctx, positions::Vector{NTuple{2, Float64}})
     isempty(positions) && return nothing
     n = length(positions)
     start = positions[1]
@@ -90,7 +96,7 @@ function draw_single_lines!(ctx, positions::Vector{NTuple{2,Float64}})
 end
 
 # Translated from CairoMakie `draw_single_segments`: disjoint pairs.
-function draw_single_segments!(ctx, positions::Vector{NTuple{2,Float64}})
+function draw_single_segments!(ctx, positions::Vector{NTuple{2, Float64}})
     @assert iseven(length(positions))
     for i in 1:2:(length(positions) - 1)
         p1 = positions[i]
@@ -115,11 +121,17 @@ function _set_dash_scaled!(ctx, dash::Vector{Float64}, lw::Float64)
     return nothing
 end
 
-function _stroke_solid!(ctx, c::NTuple{4,Float64}, lw::Float64, dash::Vector{Float64})
+function _stroke_solid!(ctx, c::NTuple{4, Float64}, lw::Float64, dash::Vector{Float64})
     # WASM-DIVERGENCE: clip interpolation can yield NaN colors for degenerate
     # segments; Cairo draws nothing visible for them, we skip the stroke
     # (behavior pinned by the clipping reference tests)
-    if !(isfinite(c[1]) && isfinite(c[2]) && isfinite(c[3]) && isfinite(c[4]) && isfinite(lw))
+    if !(
+            isfinite(c[1]) &&
+                isfinite(c[2]) &&
+                isfinite(c[3]) &&
+                isfinite(c[4]) &&
+                isfinite(lw)
+        )
         begin_path(ctx)
         return nothing
     end
@@ -127,14 +139,34 @@ function _stroke_solid!(ctx, c::NTuple{4,Float64}, lw::Float64, dash::Vector{Flo
     _set_dash_scaled!(ctx, dash, lw)
     set_stroke_rgba(ctx, 255.0 * c[1], 255.0 * c[2], 255.0 * c[3], c[4])
     stroke(ctx)
-    begin_path(ctx)  # WASM-DIVERGENCE: Cairo stroke clears the path; canvas keeps it
+    begin_path(ctx) # WASM-DIVERGENCE: Cairo stroke clears the path; canvas keeps it
     return nothing
 end
 
-function _stroke_gradient!(ctx, p1::NTuple{2,Float64}, p2::NTuple{2,Float64},
-                           c1::NTuple{4,Float64}, c2::NTuple{4,Float64},
-                           lw::Float64, dash::Vector{Float64})
-    if !(all(isfinite, c1) && all(isfinite, c2) && all(isfinite, p1) && all(isfinite, p2) && isfinite(lw))
+function _stroke_gradient!(
+    ctx,
+    p1::NTuple{2, Float64},
+    p2::NTuple{2, Float64},
+    c1::NTuple{4, Float64},
+    c2::NTuple{4, Float64},
+    lw::Float64,
+    dash::Vector{Float64},
+)
+    if !(
+            isfinite(c1[1]) &&
+                isfinite(c1[2]) &&
+                isfinite(c1[3]) &&
+                isfinite(c1[4]) &&
+                isfinite(c2[1]) &&
+                isfinite(c2[2]) &&
+                isfinite(c2[3]) &&
+                isfinite(c2[4]) &&
+                isfinite(p1[1]) &&
+                isfinite(p1[2]) &&
+                isfinite(p2[1]) &&
+                isfinite(p2[2]) &&
+                isfinite(lw)
+        )
         begin_path(ctx)
         return nothing
     end
@@ -151,15 +183,21 @@ end
 
 # Translated from CairoMakie draw_multi_segments: per-pair color/width,
 # gradient stroke when the endpoints differ.
-function draw_multi_segments!(ctx, positions::Vector{NTuple{2,Float64}},
-                              colors::Vector{NTuple{4,Float64}},
-                              linewidths::Vector{Float64}, dash::Vector{Float64})
+function draw_multi_segments!(
+    ctx,
+    positions::Vector{NTuple{2, Float64}},
+    colors::Vector{NTuple{4, Float64}},
+    linewidths::Vector{Float64},
+    dash::Vector{Float64},
+)
     @assert iseven(length(positions))
     for i in 1:2:length(positions)
         (_isnan2(positions[i]) || _isnan2(positions[i + 1])) && continue
         lw = linewidths[i]
         if lw != linewidths[i + 1]
-            error("Cairo doesn't support two different line widths ($lw and $(linewidths[i + 1]) at the endpoints of a line.")
+            error(
+                "Cairo doesn't support two different line widths ($lw and $(linewidths[i + 1]) at the endpoints of a line.",
+            )
         end
         begin_path(ctx)
         move_to(ctx, positions[i][1], positions[i][2])
@@ -179,9 +217,13 @@ end
 # Translated from CairoMakie draw_multi_lines: run-stroking with per-point
 # colors; color changes stroke the previous run and bridge with a gradient
 # segment. The begin_path discipline replaces Cairo's implicit path clears.
-function draw_multi_lines!(ctx, positions::Vector{NTuple{2,Float64}},
-                           colors::Vector{NTuple{4,Float64}},
-                           linewidths::Vector{Float64}, dash::Vector{Float64})
+function draw_multi_lines!(
+    ctx,
+    positions::Vector{NTuple{2, Float64}},
+    colors::Vector{NTuple{4, Float64}},
+    linewidths::Vector{Float64},
+    dash::Vector{Float64},
+)
     isempty(positions) && return nothing
     @assert length(colors) == length(positions)
     @assert length(linewidths) == length(positions)
@@ -217,7 +259,10 @@ function draw_multi_lines!(ctx, positions::Vector{NTuple{2,Float64}},
         else
             if this_color == prev_color
                 if !this_nan
-                    this_linewidth != prev_linewidth && error("Encountered two different linewidth values $prev_linewidth and $this_linewidth in `lines` at index $(i - 1). Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.")
+                    this_linewidth != prev_linewidth &&
+                        error(
+                            "Encountered two different linewidth values $prev_linewidth and $this_linewidth in `lines` at index $(i - 1). Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.",
+                        )
                     line_to(ctx, this_position[1], this_position[2])
                     prev_continued = true
                     if i == length(positions)
@@ -229,10 +274,21 @@ function draw_multi_lines!(ctx, positions::Vector{NTuple{2,Float64}},
                 prev_continued = false
                 _stroke_solid!(ctx, prev_color, prev_linewidth, dash)
                 if !this_nan
-                    this_linewidth != prev_linewidth && error("Encountered two different linewidth values $prev_linewidth and $this_linewidth in `lines` at index $(i - 1). Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.")
+                    this_linewidth != prev_linewidth &&
+                        error(
+                            "Encountered two different linewidth values $prev_linewidth and $this_linewidth in `lines` at index $(i - 1). Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.",
+                        )
                     move_to(ctx, prev_position[1], prev_position[2])
                     line_to(ctx, this_position[1], this_position[2])
-                    _stroke_gradient!(ctx, prev_position, this_position, prev_color, this_color, this_linewidth, dash)
+                    _stroke_gradient!(
+                        ctx,
+                        prev_position,
+                        this_position,
+                        prev_color,
+                        this_color,
+                        this_linewidth,
+                        dash,
+                    )
                     move_to(ctx, this_position[1], this_position[2])
                 end
             end
@@ -253,10 +309,17 @@ Per-vertex colors/linewidths path (translated from CairoMakie `draw_multi`).
 `dash` is the UNSCALED diff pattern — it is re-scaled by each stroke's width,
 matching upstream. Cap/join/miter apply to all strokes.
 """
-function draw_lines_multi!(ctx, positions::Vector{NTuple{2,Float64}}, is_lines::Bool,
-                           colors::Vector{NTuple{4,Float64}}, linewidths::Vector{Float64},
-                           dash::Vector{Float64}, linecap::Int64, joinstyle::Int64,
-                           miter_limit::Float64)
+function draw_lines_multi!(
+    ctx,
+    positions::Vector{NTuple{2, Float64}},
+    is_lines::Bool,
+    colors::Vector{NTuple{4, Float64}},
+    linewidths::Vector{Float64},
+    dash::Vector{Float64},
+    linecap::Int64,
+    joinstyle::Int64,
+    miter_limit::Float64,
+)
     isempty(positions) && return nothing
     set_line_cap(ctx, _canvas_linecap(linecap))
     set_line_join(ctx, _canvas_joinstyle(joinstyle))
@@ -282,10 +345,20 @@ the same miter-limit definition).
 Per-vertex colors/linewidths (CairoMakie `draw_multi`) are not implemented
 yet — callers must reject arrays loudly (plan: D-008 burn-down).
 """
-function draw_lines!(ctx, positions::Vector{NTuple{2,Float64}}, is_lines::Bool,
-                     r::Float64, g::Float64, b::Float64, a::Float64,
-                     linewidth::Float64, pattern::Vector{Float64},
-                     linecap::Int64, joinstyle::Int64, miter_limit::Float64)
+function draw_lines!(
+    ctx,
+    positions::Vector{NTuple{2, Float64}},
+    is_lines::Bool,
+    r::Float64,
+    g::Float64,
+    b::Float64,
+    a::Float64,
+    linewidth::Float64,
+    pattern::Vector{Float64},
+    linecap::Int64,
+    joinstyle::Int64,
+    miter_limit::Float64,
+)
     isempty(positions) && return nothing
     set_line_style!(ctx, pattern, linecap, joinstyle, miter_limit)
     set_line_width(ctx, linewidth)

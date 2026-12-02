@@ -22,8 +22,8 @@ const CT_NW = CT_N | CT_W
 const CT_SE = CT_S | CT_E
 const CT_SW = CT_S | CT_W
 const CT_EW = CT_E | CT_W
-const CT_NWSE = CT_NW | 0x10  # ambiguous
-const CT_NESW = CT_NE | 0x10  # ambiguous
+const CT_NWSE = CT_NW | 0x10 # ambiguous
+const CT_NESW = CT_NE | 0x10 # ambiguous
 
 # edge_LUT (case 1..14, cases 5/10 handled separately)
 function _edge_lut(case::UInt8)
@@ -61,9 +61,13 @@ function _get_level_cells(z::Vector{Float64}, nx::Int64, ny::Int64, h::Float64)
             z4 > h && (case |= 0x08)
             (case == 0x00 || case == 0x0f) && continue
             if case == 0x05
-                cells[_cellkey(nx, xi, yi)] = 0.25 * (z1 + z2 + z3 + z4) >= h ? CT_NWSE : CT_NESW
+                cells[_cellkey(nx, xi, yi)] = 0.25 * (z1 + z2 + z3 + z4) >= h ?
+                    CT_NWSE :
+                    CT_NESW
             elseif case == 0x0a
-                cells[_cellkey(nx, xi, yi)] = 0.25 * (z1 + z2 + z3 + z4) >= h ? CT_NESW : CT_NWSE
+                cells[_cellkey(nx, xi, yi)] = 0.25 * (z1 + z2 + z3 + z4) >= h ?
+                    CT_NESW :
+                    CT_NWSE
             else
                 cells[_cellkey(nx, xi, yi)] = _edge_lut(case)
             end
@@ -102,7 +106,7 @@ end
     edge == CT_N && return xi, yi + 1, CT_S
     edge == CT_S && return xi, yi - 1, CT_N
     edge == CT_E && return xi + 1, yi, CT_W
-    return xi - 1, yi, CT_E   # W
+    return xi - 1, yi, CT_E # W
 end
 
 @inline function _get_first_crossing(cell::UInt8)
@@ -112,9 +116,16 @@ end
 end
 
 "Linear interpolation of the crossing point on `edge` of cell (xi, yi)."
-function _interpolate_crossing(xs::Vector{Float64}, ys::Vector{Float64},
-                               z::Vector{Float64}, nx::Int64, h::Float64,
-                               xi::Int64, yi::Int64, edge::UInt8)
+function _interpolate_crossing(
+    xs::Vector{Float64},
+    ys::Vector{Float64},
+    z::Vector{Float64},
+    nx::Int64,
+    h::Float64,
+    xi::Int64,
+    yi::Int64,
+    edge::UInt8,
+)
     if edge == CT_W
         za = _zat(z, nx, xi, yi)
         zb = _zat(z, nx, xi, yi + 1)
@@ -127,7 +138,8 @@ function _interpolate_crossing(xs::Vector{Float64}, ys::Vector{Float64},
         za = _zat(z, nx, xi, yi + 1)
         zb = _zat(z, nx, xi + 1, yi + 1)
         return (xs[xi] + (xs[xi + 1] - xs[xi]) * (h - za) / (zb - za), ys[yi + 1])
-    else  # S
+    else
+        # S
         za = _zat(z, nx, xi, yi)
         zb = _zat(z, nx, xi + 1, yi)
         return (xs[xi] + (xs[xi + 1] - xs[xi]) * (h - za) / (zb - za), ys[yi])
@@ -135,10 +147,19 @@ function _interpolate_crossing(xs::Vector{Float64}, ys::Vector{Float64},
 end
 
 "Follow a contour from (xi, yi)/entry_edge until boundary or closure; returns end cell."
-function _chase!(cells::Vector{UInt8}, curve::Vector{NTuple{2,Float64}},
-                 xs::Vector{Float64}, ys::Vector{Float64}, z::Vector{Float64},
-                 nx::Int64, ny::Int64, h::Float64,
-                 sxi::Int64, syi::Int64, entry_edge::UInt8)
+function _chase!(
+    cells::Vector{UInt8},
+    curve::Vector{NTuple{2, Float64}},
+    xs::Vector{Float64},
+    ys::Vector{Float64},
+    z::Vector{Float64},
+    nx::Int64,
+    ny::Int64,
+    h::Float64,
+    sxi::Int64,
+    syi::Int64,
+    entry_edge::UInt8,
+)
     xi = sxi
     yi = syi
     loopback_edge = entry_edge
@@ -160,10 +181,16 @@ end
 All isolines of the (flat column-major) grid `z` at level `h`
 (Contour.jl `trace_contour`, typed translation).
 """
-function contour_lines(xs::Vector{Float64}, ys::Vector{Float64},
-                       z::Vector{Float64}, nx::Int64, ny::Int64, h::Float64)
+function contour_lines(
+    xs::Vector{Float64},
+    ys::Vector{Float64},
+    z::Vector{Float64},
+    nx::Int64,
+    ny::Int64,
+    h::Float64,
+)
     cells, nleft = _get_level_cells(z, nx, ny, h)
-    out = Vector{Vector{NTuple{2,Float64}}}()
+    out = Vector{Vector{NTuple{2, Float64}}}()
     cursor = 1
     ncells = length(cells)
     while nleft > 0
@@ -179,7 +206,7 @@ function contour_lines(xs::Vector{Float64}, ys::Vector{Float64},
         crossing = _get_first_crossing(cell)
         starting_edge = UInt8(0x01) << trailing_zeros(crossing)
 
-        curve = NTuple{2,Float64}[]
+        curve = NTuple{2, Float64}[]
         push!(curve, _interpolate_crossing(xs, ys, z, nx, h, xi, yi, starting_edge))
         exi, eyi = _chase!(cells, curve, xs, ys, z, nx, ny, h, xi, yi, starting_edge)
 
@@ -187,7 +214,9 @@ function contour_lines(xs::Vector{Float64}, ys::Vector{Float64},
             push!(out, curve)
         else
             nxi, nyi, sedge = _advance_edge(xi, yi, starting_edge)
-            if 1 <= nxi <= nx - 1 && 1 <= nyi <= ny - 1 && cells[_cellkey(nx, nxi, nyi)] != 0x00
+            if 1 <= nxi <= nx - 1 &&
+                    1 <= nyi <= ny - 1 &&
+                    cells[_cellkey(nx, nxi, nyi)] != 0x00
                 reverse!(curve)
                 _chase!(cells, curve, xs, ys, z, nx, ny, h, nxi, nyi, sedge)
             end

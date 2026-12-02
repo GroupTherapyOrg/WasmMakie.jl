@@ -13,6 +13,8 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 WasmMakie = "782397d3-b2e0-4093-86f4-3070b4a5c6bd"
 WasmTarget = "9f3a1415-1112-405b-ae89-c61daf9872bd"
 
+[compat]
+WasmTarget = "0.6"
+
 [sources]
 WasmMakie = {path = ".."}
-WasmTarget = {path = "../../WasmTarget.jl"}
