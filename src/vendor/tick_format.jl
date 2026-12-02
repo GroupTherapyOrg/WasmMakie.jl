@@ -91,11 +91,30 @@ function format_ticks_plain(xs::AbstractArray{<:AbstractFloat}; minus_sign::Bool
     return out
 end
 
+function _parse_ascii_exp(s::AbstractString, start_byte::Int)
+    cu = codeunits(s)
+    n = length(cu)
+    i = start_byte
+    neg = false
+    if i <= n && cu[i] == UInt8('-')
+        neg = true
+        i += 1
+    elseif i <= n && cu[i] == UInt8('+')
+        i += 1
+    end
+    val = 0
+    while i <= n
+        val = val * 10 + Int(cu[i] - UInt8('0'))
+        i += 1
+    end
+    return neg ? -val : val
+end
+
 function _split_scientific(x::AbstractFloat, precision::Integer)
     s = Base.Ryu.writeexp(x, precision)
     e_idx = something(findfirst('e', s))
     base = SubString(s, 1, prevind(s, e_idx))
-    exponent = parse(Int, SubString(s, nextind(s, e_idx)))
+    exponent = _parse_ascii_exp(s, nextind(s, e_idx))
     return _replace_leading_hyphen(base), exponent
 end
 
