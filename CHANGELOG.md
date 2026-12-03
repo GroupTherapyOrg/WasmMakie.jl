@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.0]
+
+### Full 3D `Axis3` Engine (Makie v0.24 / CairoMakie Parity, Pure Julia → WasmGC + Canvas2D)
+* **Makie v0.24 `Axis3` Block & Camera:** Added `Axis3(fig[r, c]; kwargs...)` with Makie v0.24 exact defaults (`azimuth = 1.275π`, `elevation = π/8`, `perspectiveness = 0.0`, `aspect = (1, 1, 1)`, `viewmode = :fitzoom`, `protrusions`, view-dependent back-wall panels/grids/spines/ticks/labels, `zlims!`, 6-tuple `limits!`, and full `GridLayout` + `Colorbar` integration).
+* **Backend-Agnostic 3D IR:** Decoupled `Camera3D` (`view`, `projection`, `projectionview`) and geometry buffers (`MeshBuffer3D`, `LineBuffer3D`, `ScatterBuffer3D`) from the rasterizer so the pure-Julia z-buffered Canvas2D backend works today with zero external JS libraries while future WebGL2/WebGPU host backends plug cleanly into the same scene IR.
+* **3D Recipes:** Added `surface!` (with Phong shading, colormap/colorrange, `transparency`, `shading`), `wireframe!`, 3D `lines!` (depth-sorted + per-vertex colormapping), 3D `scatter!` (depth-sorted markers + per-point colormapping), and 3D `mesh!` (`shading`, `color`, `colormap`).
+* **CairoMakie 3D Oracle Suite:** Added `reftests/axis3_corpus.jl` and `reftests/run_axis3_oracle.jl` comparing 8 identical 3D `Axis3` scenes pixel-for-pixel against real `CairoMakie`.
+* **Docs Showcase & Interactive 3D Orbit:** Upgraded the docs site with drag-to-orbit + scroll-zoom WasmGC 3D islands (`Orbit3DWave`, `Orbit3DLorenz`), BeautifulMakie-inspired categorized gallery with filter pills, 5-line 2D/3D starters, 2D+3D multi-panel Volcano showcase, and polished external `Makie Docs ↗` navbar link.
+* **Compat:** Bumped `WasmTarget` compat floor to `0.7.1` for full Julia 1.12 and 1.13 support.
+
 ## [0.2.0]
 
 ### WasmTarget v0.6 (WasmGC) Upgrade

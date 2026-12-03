@@ -5,7 +5,7 @@
 &nbsp;WasmMakie.jl
 </h1>
 
-<p><strong>CairoMakie's 2D plotting API compiled to WebAssembly (WasmGC) and HTML Canvas2D.</strong></p>
+<p><strong>CairoMakie's 2D and 3D plotting API compiled to WebAssembly (WasmGC) and HTML Canvas2D.</strong></p>
 
 <p>
 <a href="https://github.com/GroupTherapyOrg/WasmMakie.jl/actions/workflows/CI.yml"><img src="https://github.com/GroupTherapyOrg/WasmMakie.jl/actions/workflows/CI.yml/badge.svg" alt="CI"></a>
@@ -15,14 +15,14 @@
 
 </div>
 
-**WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D drop-in parity to the browser. Tick finding, layout solving, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl) v0.7. No Julia server, no precomputed screenshots, and zero web-framework lock-in.
+**WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D and 3D (`Axis3`) drop-in parity to the browser. Tick finding, layout solving, 3D camera projection and z-buffered software rasterization, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl) v0.7. No Julia server, no Three.js, no precomputed screenshots, and zero web-framework lock-in.
 
 - **Live docs and gallery:** [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
-- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.7, and `Base64` (100% host-agnostic).
+- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.7.1+, and `Base64` (100% host-agnostic).
 
 ## Drop-in swap from CairoMakie
 
-Swap one import line. The exact same `Figure`, `Axis`, plot recipes, colormaps, legends, and layouts render identically through `WasmMakie` and compile cleanly to WasmGC Canvas2D.
+Swap one import line. The exact same `Figure`, `Axis`, `Axis3`, plot recipes, colormaps, legends, and layouts render identically through `WasmMakie` and compile cleanly to WasmGC Canvas2D.
 
 <table>
 <tr>
@@ -149,12 +149,13 @@ html = "<!doctype html><html><body>" *
 write("live_plot.html", html)
 ```
 
-## Supported 2D API
+## Supported API (2D & 3D)
 
 | Category | Highlights |
 | :--- | :--- |
-| **Layout & Blocks** | `Figure` (`size`, `resolution`, `backgroundcolor`, `figure_padding`, `fontsize`, `fonts`), `Axis`, nested `GridLayout` (`fig[r, c] = GridLayout()`), `Colorbar`, `Legend` (`LineElement`, `MarkerElement`, `PolyElement`), `axislegend`, `Label` (including `fig[0, :]`), `Box`, `colsize!`, `rowsize!`, `colgap!`, `rowgap!`, `resize_to_layout!` |
-| **Axes & Scales** | `identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`, `DataAspect`, `AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, `limits!`, `xlims!`, `ylims!`, `hidedecorations!`, `hidespines!` |
+| **Layout & Blocks** | `Figure` (`size`, `resolution`, `backgroundcolor`, `figure_padding`, `fontsize`, `fonts`), `Axis`, `Axis3`, nested `GridLayout` (`fig[r, c] = GridLayout()`), `Colorbar`, `Legend` (`LineElement`, `MarkerElement`, `PolyElement`), `axislegend`, `Label` (including `fig[0, :]`), `Box`, `colsize!`, `rowsize!`, `colgap!`, `rowgap!`, `resize_to_layout!` |
+| **3D `Axis3` & Recipes** | Makie v0.24 `Axis3` camera (`azimuth`, `elevation`, `perspectiveness`, `aspect`, `viewmode`, `protrusions`, view-dependent back panels/grids/spines/ticks/labels), pure-Julia z-buffered triangle rasterizer with Phong shading, backend-agnostic `Camera3D`/`MeshBuffer3D`/`LineBuffer3D`/`ScatterBuffer3D` IR, `surface!`, `wireframe!`, 3D `lines!`, 3D `scatter!`, 3D `mesh!`, `zlims!`, `limits!`, and `Colorbar` integration |
+| **2D Axes & Scales** | `identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`, `DataAspect`, `AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, `limits!`, `xlims!`, `ylims!`, `hidedecorations!`, `hidespines!` |
 | **Colors, Colormaps & Themes** | Exact `wong_colors()`, `Cycled`, hex (`#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`) and CSS named colors, `(color, alpha)`, 25 built-in colormaps (`:viridis`, `:plasma`, `:inferno`, `:magma`, `:cividis`, `:turbo`, `:RdBu`, `:coolwarm`, etc.) with `Reverse` and alpha, `Theme`, `set_theme!`, `with_theme`, `theme_minimal`, `theme_dark`, `theme_black`, `theme_light`, `theme_ggplot2`, `theme_latexfonts` |
 | **2D Primitives & Recipes** | `lines!`, `scatter!`, `scatterlines!`, `barplot!` (grouped `dodge`, `stack`, horizontal `direction = :x`), `heatmap!`, `image!`, `poly!`, `mesh!`, `contour!`, `contourf!`, `band!` (`NaN`-splitting), `stairs!`, `stem!`, `hist!` (`:none`/`:pdf`/`:density`/`:probability` + edge vectors), `density!`, `boxplot!`, `violin!`, `crossbar!`, `waterfall!`, `pie!`, `series!`, `errorbars!`, `rangebars!`, `hlines!`, `vlines!`, `hspan!`, `vspan!`, `ablines!`, `linesegments!`, `text!`, `arrows!`/`arrows2d!`, `bracket!`, `spy!`, `ecdfplot!`, all 16 markers + `Char` markers, custom dash patterns, and non-mutating `FigureAxisPlot`/`AxisPlot` constructors |
 | **Embedding Contract** | `html_snippet`, `wasm_html_snippet`, `compile_figure`, `save`, `import_specs`, `js_glue` (including `OffscreenCanvas` front/back-buffer `canvas2d_frame_presenter`), `js_specs`, `replay_js`, `font_faces_json` |

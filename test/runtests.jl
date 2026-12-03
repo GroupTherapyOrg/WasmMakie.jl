@@ -2662,6 +2662,188 @@ end
     @test norm(to_json(r_host)) == norm(wasm_json)
 end
 
+# 3D Axis3 WasmGC differential kernels (surface!, wireframe!, lines!, scatter!, mesh!, multi-panel)
+function k_axis3_all_3d_wasm_inner(ctx)
+    f = Figure(size = (760.0, 420.0))
+
+    # Left panel: 3D surface! + wireframe! + scatter! + Colorbar
+    ax1 = Axis3(
+        f[1, 1];
+        title = "Surface + Wireframe",
+        xlabel = "x",
+        ylabel = "y",
+        zlabel = "z",
+        azimuth = 1.275 * pi,
+        elevation = pi / 8,
+    )
+    nx = Int64(10)
+    ny = Int64(10)
+    xs = Vector{Float64}(undef, nx)
+    ys = Vector{Float64}(undef, ny)
+    for i in 1:nx
+        xs[i] = -3.0 + 6.0 * Float64(i - 1) / Float64(nx - 1)
+    end
+    for j in 1:ny
+        ys[j] = -3.0 + 6.0 * Float64(j - 1) / Float64(ny - 1)
+    end
+    zs = Vector{Float64}(undef, nx * ny)
+    for j in 1:ny, i in 1:nx
+        r = sqrt(xs[i]^2 + ys[j]^2)
+        zs[i + (j - 1) * nx] = r == 0.0 ? 1.0 : sin(r) / r
+    end
+    sf = surface!(ax1, xs, ys, zs, nx, ny; colormap = :viridis)
+    wireframe!(ax1, xs, ys, zs, nx, ny; color = (0.0, 0.0, 0.0, 0.25), linewidth = 0.6)
+    scatter!(
+        ax1,
+        Float64[-1.5, 0.0, 1.5],
+        Float64[-1.0, 0.0, 1.0],
+        Float64[0.5, 1.1, 0.5];
+        color = Float64[0.0, 0.5, 1.0],
+        colormap = :plasma,
+        markersize = 8.0,
+    )
+    Colorbar(f[1, 2], sf; label = "z")
+
+    # Right panel: 3D lines! + mesh! with perspective camera
+    ax2 = Axis3(
+        f[1, 3];
+        title = "Curve + Mesh",
+        xlabel = "x",
+        ylabel = "y",
+        zlabel = "z",
+        azimuth = 0.35 * pi,
+        elevation = 0.22 * pi,
+        perspectiveness = 0.4,
+    )
+    nt = Int64(40)
+    lx = Vector{Float64}(undef, nt)
+    ly = Vector{Float64}(undef, nt)
+    lz = Vector{Float64}(undef, nt)
+    lc = Vector{Float64}(undef, nt)
+    for k in 1:nt
+        t = Float64(k - 1) / Float64(nt - 1) * 4.0 * pi
+        lx[k] = cos(t)
+        ly[k] = sin(t)
+        lz[k] = 0.2 * t - 1.2
+        lc[k] = Float64(k - 1) / Float64(nt - 1)
+    end
+    lines!(ax2, lx, ly, lz; color = lc, colormap = :inferno, linewidth = 1.8)
+    vx = Float64[0.5, -0.5, 0.0, 0.0, 0.0, 0.0]
+    vy = Float64[0.0, 0.0, 0.5, -0.5, 0.0, 0.0]
+    vz = Float64[0.0, 0.0, 0.0, 0.0, 0.5, -0.5]
+    fc = Int64[1, 3, 5, 3, 2, 5, 2, 4, 5, 4, 1, 5, 3, 1, 6, 2, 3, 6, 4, 2, 6, 1, 4, 6]
+    mesh!(ax2, vx, vy, vz, fc; color = :steelblue)
+
+    render!(f, ctx)
+    return Int64(0)
+end
+k_axis3_all_3d_wasm() = k_axis3_all_3d_wasm_inner(WasmCtx())
+
+@testset "Axis3 3D engine: Makie v0.24 defaults, camera math, recipes & layout" begin
+    fig = Figure(size = (600, 450))
+    ax = Axis3(fig[1, 1]; title = "3D Defaults")
+    @test ax.azimuth ≈ 1.275 * pi
+    @test ax.elevation ≈ pi / 8
+    @test ax.perspectiveness == 0.0
+    @test ax.aspect_xyz == (1.0, 1.0, 2.0 / 3.0)
+    @test ax.xlabel == "x" && ax.ylabel == "y" && ax.zlabel == "z"
+    @test ax.front_spines == false
+
+    # Camera projection math: center of limits maps to center of viewport
+    cam = WasmMakie.calculate_axis3_camera(
+        -2.0, 2.0, -2.0, 2.0, -1.0, 1.0,
+        Rect2(0.0, 0.0, 400.0, 300.0),
+        30.0, 30.0, 30.0, 30.0,
+        pi / 8, 1.275 * pi, 0.0,
+        WasmMakie.ASPECT3_TUPLE, (1.0, 1.0, 2.0 / 3.0),
+        WasmMakie.VIEWMODE_FITZOOM,
+        false, false, false, 1.0, 1e-3,
+    )
+    center = WasmMakie.project_point_3d(cam, 0.0, 0.0, 0.0)
+    @test abs(center[1] - 200.0) < 1.0e-6
+    @test abs(center[2] - 150.0) < 1.0e-6
+
+    # Back-face visibility booleans across azimuth quadrants
+    res_q = WasmMakie.resolve_axis3(ax)
+    @test res_q.mi1 == false
+    @test res_q.mi2 == false
+    @test res_q.mi3 == true
+
+    # All 5 core 3D plot recipes + limits!/zlims!/hidedecorations!/hidespines!
+    xs = collect(range(-2.0, 2.0; length = 11))
+    ys = collect(range(-2.0, 2.0; length = 11))
+    zs = [sin(x) * cos(y) for x in xs, y in ys]
+    sf = surface!(ax, xs, ys, zs; colormap = :viridis)
+    @test sf isa MeshBuffer3D
+    @test length(sf.faces) == 2 * 10 * 10 * 3
+    wf = wireframe!(ax, xs, ys, zs; color = (:black, 0.3), linewidth = 0.8)
+    @test wf isa LineBuffer3D && wf.is_segments
+    ln = lines!(ax, [-1.0, 0.0, 1.0], [-1.0, 0.5, 1.0], [0.0, 0.8, -0.2]; color = [0.0, 0.5, 1.0], colormap = :plasma)
+    @test ln isa LineBuffer3D && !ln.is_segments && length(ln.colors) == 3
+    sc = scatter!(ax, [-1.0, 0.0, 1.0], [0.0, 0.0, 0.0], [0.2, 0.6, 0.2]; color = :crimson, markersize = [6.0, 10.0, 8.0])
+    @test sc isa ScatterBuffer3D && length(sc.markersizes) == 3
+    verts = Float64[0 0 0; 1 0 0; 0 1 0; 0 0 1]
+    faces = Int[1 2 3; 1 2 4; 2 3 4; 1 3 4]
+    mb = mesh!(ax, verts, faces; color = :steelblue)
+    @test mb isa MeshBuffer3D && length(mb.faces) == 12
+    cb = Colorbar(fig[1, 2], sf; label = "z")
+    @test cb.lo ≈ minimum(zs) && cb.hi ≈ maximum(zs)
+
+    # Limits, zlims!, autolimits!, hidedecorations!, hidespines!
+    zlims!(ax, -2.0, 2.0)
+    @test ax.zmin == -2.0 && ax.zmax == 2.0
+    limits!(ax, (-3.0, 3.0), (-3.0, 3.0), (-1.5, 1.5))
+    @test ax.xmin == -3.0 && ax.ymax == 3.0 && ax.zmax == 1.5
+    autolimits!(ax)
+    @test isnan(ax.xmin) && isnan(ax.zmax)
+
+    r = RecordingCtx()
+    render!(fig, r)
+    @test length(r.commands) > 100
+    @test any(c -> c.op === :draw_image_buf || c.op === :put_image_buf, r.commands)
+    @test any(c -> c.op === :fill_text_str || c.op === :fill_text_buf, r.commands)
+
+    # Non-mutating wireframe + Axis + Axis3 multi-panel GridLayout
+    fap_wf = wireframe(xs, ys, zs; color = :steelblue)
+    @test fap_wf isa FigureAxisPlot
+    f_w, ax_w, p_w = fap_wf
+    @test f_w isa Figure && ax_w isa Axis3 && p_w isa LineBuffer3D
+    hidedecorations!(ax_w)
+    hidespines!(ax_w)
+    @test !ax_w.xgridvisible && !ax_w.xspinesvisible && !ax_w.zticksvisible
+
+    fig_mp = Figure(size = (800, 380))
+    ax2d = Axis(fig_mp[1, 1]; title = "2D")
+    cf = contourf!(ax2d, xs, ys, zs; colormap = :viridis)
+    ax3d = Axis3(fig_mp[1, 2]; title = "3D")
+    surface!(ax3d, xs, ys, zs; colormap = :viridis)
+    Colorbar(fig_mp[1, 3], cf)
+    r_mp = RecordingCtx()
+    render!(fig_mp, r_mp)
+    @test length(r_mp.commands) > 200
+end
+
+@testset "Axis3 3D WasmGC differential (WasmTarget v0.7 + Node)" begin
+    r_host = RecordingCtx()
+    k_axis3_all_3d_wasm_inner(r_host)
+    bytes = compile_figure(k_axis3_all_3d_wasm, ())
+    @test bytes isa Vector{UInt8} && length(bytes) > 100_000
+    dir = mktempdir()
+    wp = joinpath(dir, "axis3.wasm")
+    write(wp, bytes)
+    gp = joinpath(dir, "glue.js")
+    write(gp, js_glue())
+    checker = joinpath(@__DIR__, "wasm_stream_check.js")
+    wasm_json = strip(read(`node $checker $wp $gp k_axis3_all_3d_wasm`, String))
+    @test startswith(wasm_json, "[")
+    norm(j) = mktempdir() do d
+        f = joinpath(d, "s.json")
+        write(f, j)
+        strip(read(`node $(joinpath(@__DIR__, "normalize_stream.js")) $f`, String))
+    end
+    @test norm(to_json(r_host)) == norm(wasm_json)
+end
+
 @testset "WasmMakie scaffold" begin
     @test WasmMakie isa Module
     @test pkgversion(WasmMakie) isa VersionNumber

@@ -926,6 +926,7 @@ mutable struct NestedGrid
     layout::GridLayout
     theme::Theme
     axes::Vector{Axis}
+    axes3::Vector{Axis3}
     colorbars::Vector{Colorbar}
     legends::Vector{Legend}
     labels::Vector{Label}
@@ -948,6 +949,7 @@ mutable struct Figure
     theme::Theme
     layout::GridLayout
     axes::Vector{Axis}
+    axes3::Vector{Axis3}
     colorbars::Vector{Colorbar}
     legends::Vector{Legend}
     labels::Vector{Label}
@@ -993,6 +995,7 @@ function Figure(;
         th,
         gl,
         Axis[],
+        Axis3[],
         Colorbar[],
         Legend[],
         Label[],
@@ -1049,6 +1052,7 @@ function GridLayout(; rowgap::Real = THEME_ROWGAP, colgap::Real = THEME_COLGAP)
         GridLayout(Float64(rowgap), Float64(colgap)),
         default_theme(),
         Axis[],
+        Axis3[],
         Colorbar[],
         Legend[],
         Label[],
@@ -1085,6 +1089,7 @@ function GridLayout(
         GridLayout(Float64(rowgap), Float64(colgap)),
         gp.figure.theme,
         Axis[],
+        Axis3[],
         Colorbar[],
         Legend[],
         Label[],
@@ -1558,6 +1563,7 @@ end
 
 function _grid_bounds(
     axes::Vector{Axis},
+    axes3::Vector{Axis3},
     colorbars::Vector{Colorbar},
     legends::Vector{Legend},
     labels::Vector{Label},
@@ -1569,6 +1575,18 @@ function _grid_bounds(
     cmin = typemax(Int64)
     cmax = typemin(Int64)
     for ax in axes
+        rmin, rmax, cmin, cmax = _update_bounds(
+            rmin,
+            rmax,
+            cmin,
+            cmax,
+            ax.row,
+            ax.row2,
+            ax.col,
+            ax.col2,
+        )
+    end
+    for ax in axes3
         rmin, rmax, cmin, cmax = _update_bounds(
             rmin,
             rmax,
@@ -1647,6 +1665,7 @@ end
 
 _grid_bounds(fig::Figure) = _grid_bounds(
     fig.axes,
+    fig.axes3,
     fig.colorbars,
     fig.legends,
     fig.labels,
@@ -1655,6 +1674,7 @@ _grid_bounds(fig::Figure) = _grid_bounds(
 )
 _grid_bounds(ng::NestedGrid) = _grid_bounds(
     ng.axes,
+    ng.axes3,
     ng.colorbars,
     ng.legends,
     ng.labels,
@@ -1669,9 +1689,9 @@ function grid_extents(fig::Figure)
 end
 
 # ── FigureAxisPlot & AxisPlot (Makie non-mutating return types) ──────────────
-struct FigureAxisPlot{P}
+struct FigureAxisPlot{A, P}
     figure::Figure
-    axis::Axis
+    axis::A
     plot::P
 end
 
@@ -1681,8 +1701,8 @@ Base.iterate(fap::FigureAxisPlot, st::Int) = st == 2 ?
     (st == 3 ? (fap.plot, 4) : nothing)
 Base.length(::FigureAxisPlot) = 3
 
-struct AxisPlot{P}
-    axis::Axis
+struct AxisPlot{A, P}
+    axis::A
     plot::P
 end
 

@@ -159,6 +159,7 @@ function render!(fig::Figure, ctx)
         fig.padding,
         fig.layout,
         fig.axes,
+        fig.axes3,
         fig.colorbars,
         fig.legends,
         fig.labels,
@@ -172,6 +173,7 @@ render!(fap::FigureAxisPlot, ctx) = render!(fap.figure, ctx)
 
 function _has_axis_in_col(
     axes::Vector{Axis},
+    axes3::Vector{Axis3},
     subgrids::Vector{NestedGrid},
     col::Int64,
     rmin::Int64,
@@ -180,6 +182,10 @@ function _has_axis_in_col(
     ncols::Int64,
 )::Bool
     for a in axes
+        _, _, c1, c2 = _norm_span(a.row, a.row2, a.col, a.col2, rmin, cmin, nrows, ncols)
+        (c1 <= col <= c2) && return true
+    end
+    for a in axes3
         _, _, c1, c2 = _norm_span(a.row, a.row2, a.col, a.col2, rmin, cmin, nrows, ncols)
         (c1 <= col <= c2) && return true
     end
@@ -201,6 +207,7 @@ end
 
 function _has_axis_in_row(
     axes::Vector{Axis},
+    axes3::Vector{Axis3},
     subgrids::Vector{NestedGrid},
     row::Int64,
     rmin::Int64,
@@ -209,6 +216,10 @@ function _has_axis_in_row(
     ncols::Int64,
 )::Bool
     for a in axes
+        r1, r2, _, _ = _norm_span(a.row, a.row2, a.col, a.col2, rmin, cmin, nrows, ncols)
+        (r1 <= row <= r2) && return true
+    end
+    for a in axes3
         r1, r2, _, _ = _norm_span(a.row, a.row2, a.col, a.col2, rmin, cmin, nrows, ncols)
         (r1 <= row <= r2) && return true
     end
@@ -237,17 +248,19 @@ function _render_grid_contents!(
     outside_pad::Float64,
     layout::GridLayout,
     axes::Vector{Axis},
+    axes3::Vector{Axis3},
     colorbars::Vector{Colorbar},
     legends::Vector{Legend},
     labels::Vector{Label},
     boxes::Vector{Box},
     subgrids::Vector{NestedGrid},
 )
-    rmin, rmax, cmin, cmax = _grid_bounds(axes, colorbars, legends, labels, boxes, subgrids)
+    rmin, rmax, cmin, cmax = _grid_bounds(axes, axes3, colorbars, legends, labels, boxes, subgrids)
     nrows = max(Int64(1), rmax - rmin + Int64(1))
     ncols = max(Int64(1), cmax - cmin + Int64(1))
 
     resolved = resolve_axes(axes)
+    resolved3 = resolve_axes3(axes3)
     prots = fill(Protrusions(), nrows * ncols)
     for i in eachindex(axes)
         ax = axes[i]
@@ -262,6 +275,20 @@ function _render_grid_contents!(
             ncols,
         )
         _merge_span_prots!(prots, resolved[i].prot, ncols, r1, r2, c1, c2)
+    end
+    for i in eachindex(axes3)
+        ax = axes3[i]
+        r1, r2, c1, c2 = _norm_span(
+            ax.row,
+            ax.row2,
+            ax.col,
+            ax.col2,
+            rmin,
+            cmin,
+            nrows,
+            ncols,
+        )
+        _merge_span_prots!(prots, resolved3[i].prot, ncols, r1, r2, c1, c2)
     end
     for cb in colorbars
         r1, r2, c1, c2 = _norm_span(
@@ -306,10 +333,10 @@ function _render_grid_contents!(
             ncols,
         )
         if cb.vertical && c1 == c2 && sizes_c[c1].kind == SIZE_AUTO
-            _has_axis_in_col(axes, subgrids, c1, rmin, cmin, nrows, ncols) ||
+            _has_axis_in_col(axes, axes3, subgrids, c1, rmin, cmin, nrows, ncols) ||
                 (sizes_c[c1] = fixed_size(cb.size))
         elseif !cb.vertical && r1 == r2 && sizes_r[r1].kind == SIZE_AUTO
-            _has_axis_in_row(axes, subgrids, r1, rmin, cmin, nrows, ncols) ||
+            _has_axis_in_row(axes, axes3, subgrids, r1, rmin, cmin, nrows, ncols) ||
                 (sizes_r[r1] = fixed_size(cb.size))
         end
     end
@@ -327,13 +354,13 @@ function _render_grid_contents!(
             ncols,
         )
         if lb.tellheight && r1 == r2 && sizes_r[r1].kind == SIZE_AUTO
-            if !_has_axis_in_row(axes, subgrids, r1, rmin, cmin, nrows, ncols)
+            if !_has_axis_in_row(axes, axes3, subgrids, r1, rmin, cmin, nrows, ncols)
                 lh = TEXT_HEIGHT_RATIO * lb.fontsize + 2.0 * lb.padding
                 sizes_r[r1] = fixed_size(lh)
             end
         end
         if lb.tellwidth && c1 == c2 && sizes_c[c1].kind == SIZE_AUTO
-            if !_has_axis_in_col(axes, subgrids, c1, rmin, cmin, nrows, ncols)
+            if !_has_axis_in_col(axes, axes3, subgrids, c1, rmin, cmin, nrows, ncols)
                 lw = _string_advance_width(lb.text, lb.fontsize) + 2.0 * lb.padding
                 sizes_c[c1] = fixed_size(lw)
             end
@@ -362,11 +389,11 @@ function _render_grid_contents!(
             lg.titlesize,
         )
         if lg.tellwidth && c1 == c2 && sizes_c[c1].kind == SIZE_AUTO
-            _has_axis_in_col(axes, subgrids, c1, rmin, cmin, nrows, ncols) ||
+            _has_axis_in_col(axes, axes3, subgrids, c1, rmin, cmin, nrows, ncols) ||
                 (sizes_c[c1] = fixed_size(lw))
         end
         if lg.tellheight && r1 == r2 && sizes_r[r1].kind == SIZE_AUTO
-            _has_axis_in_row(axes, subgrids, r1, rmin, cmin, nrows, ncols) ||
+            _has_axis_in_row(axes, axes3, subgrids, r1, rmin, cmin, nrows, ncols) ||
                 (sizes_r[r1] = fixed_size(lh))
         end
     end
@@ -413,6 +440,20 @@ function _render_grid_contents!(
         )
         irect = _apply_aspect(_span_rect(rects, ncols, r1, r2, c1, c2), ax, resolved[i])
         draw_axis!(ctx, ax, resolved[i], irect)
+    end
+    for i in eachindex(axes3)
+        ax = axes3[i]
+        r1, r2, c1, c2 = _norm_span(
+            ax.row,
+            ax.row2,
+            ax.col,
+            ax.col2,
+            rmin,
+            cmin,
+            nrows,
+            ncols,
+        )
+        draw_axis3!(ctx, ax, resolved3[i], _span_rect(rects, ncols, r1, r2, c1, c2))
     end
     for cb in colorbars
         r1, r2, c1, c2 = _norm_span(
@@ -474,6 +515,7 @@ function _render_grid_contents!(
             0.0,
             sg.layout,
             sg.axes,
+            sg.axes3,
             sg.colorbars,
             sg.legends,
             sg.labels,

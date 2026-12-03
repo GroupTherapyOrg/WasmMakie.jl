@@ -164,6 +164,30 @@ end
     )
 end"""
 
+    orbit3d_source = """using WasmMakie
+
+fig = Figure(size = (880, 480))
+ax = Axis3(
+    fig[1, 1];
+    title = "Interactive 3D Wave Surface",
+    xlabel = "x",
+    ylabel = "y",
+    zlabel = "sinc(r)",
+    azimuth = 1.275 * pi,
+    elevation = pi / 8,
+    perspectiveness = 0.25,
+)
+
+xs = collect(range(-6.0, 6.0; length = 25))
+ys = collect(range(-6.0, 6.0; length = 25))
+zs = [let r = sqrt(x^2 + y^2); r == 0.0 ? 1.0 : sin(r) / r end for x in xs, y in ys]
+
+sf = surface!(ax, xs, ys, zs; colormap = :viridis)
+wireframe!(ax, xs, ys, zs; color = (:black, 0.22), linewidth = 0.6)
+Colorbar(fig[1, 2], sf; label = "Amplitude")
+
+save("sombrero3d.html", fig)"""
+
     return Div(
         :class => "space-y-16",
         # Hero
@@ -171,23 +195,26 @@ end"""
             :class => "space-y-6 pt-2 max-w-3xl",
             Div(
                 :class => "flex flex-wrap items-center gap-2",
-                Span(:class => "wm-badge wm-badge-accent", "v0.2.2"),
+                Span(:class => "wm-badge wm-badge-accent", "v0.3.0"),
+                Span(:class => "wm-badge wm-badge-accent", "3D Axis3"),
                 Span(:class => "wm-badge", "WasmTarget v0.7"),
                 Span(:class => "wm-badge", "Julia 1.12 / 1.13"),
             ),
             H1(
                 :class => "wm-display text-4xl sm:text-5xl lg:text-[3.35rem]",
-                "CairoMakie 2D plots, compiled to WebAssembly.",
+                "CairoMakie 2D & 3D plots, compiled to WebAssembly.",
             ),
             P(
                 :class => "wm-lede max-w-2xl",
-                "WasmMakie.jl implements CairoMakie's 2D plotting API in pure Julia and compiles directly to WasmGC and HTML Canvas2D. Swap one import line, keep your ",
-                c("Figure"),
-                ", ",
+                "WasmMakie.jl implements Makie's 2D ",
                 c("Axis"),
+                " and 3D ",
+                c("Axis3"),
+                " plotting APIs in pure Julia and compiles directly to WasmGC and HTML Canvas2D. Swap one import line, keep your ",
+                c("Figure"),
                 ", recipes, colormaps, legends, and ",
                 c("Colorbar"),
-                " code, and run interactive plots in any browser with no Julia server.",
+                " code, and run interactive 2D and drag-to-orbit 3D plots in any browser with no Julia server and no Three.js.",
             ),
             Div(
                 :class => "flex flex-wrap items-center gap-3 pt-1",
@@ -210,7 +237,7 @@ end"""
                 ),
             ),
         ),
-        # Live WasmGC Hero Plot
+        # Live WasmGC Hero Plot (2D)
         Section(
             :class => "space-y-3",
             Div(
@@ -234,6 +261,30 @@ end"""
                 CodeBlock(hero_source; lang = "julia", scroll = true),
             ),
         ),
+        # Live Interactive 3D Axis3 Spotlight
+        Section(
+            :class => "space-y-3",
+            Div(
+                :class => "flex flex-wrap items-baseline justify-between gap-2",
+                P(
+                    :class => "text-xs font-mono uppercase tracking-wider wm-muted",
+                    "New in v0.3.0 · Interactive 3D Axis3 in Pure Julia WasmGC (zero Three.js)",
+                ),
+                P(
+                    :class => "text-xs wm-muted",
+                    "Drag directly on the canvas to orbit in 3D, scroll to zoom, or toggle the wireframe overlay.",
+                ),
+            ),
+            Orbit3DWave(),
+            Details(
+                :class => "wm-source",
+                Summary(
+                    Span("View Julia source for this 3D surface"),
+                    Span(:class => "text-xs wm-muted", "Orbit3DWave.jl"),
+                ),
+                CodeBlock(orbit3d_source; lang = "julia"),
+            ),
+        ),
         # Drop-in Swap from CairoMakie
         Section(
             :class => "space-y-5",
@@ -242,7 +293,7 @@ end"""
                 H2(:class => "wm-h2", "Drop-in swap from CairoMakie"),
                 P(
                     :class => "wm-prose",
-                    "WasmMakie follows Makie's 2D API closely so you do not need to learn a new plotting library. For general plotting syntax, layout guides, and attribute reference, read the official ",
+                    "WasmMakie follows Makie's 2D and 3D APIs closely so you do not need to learn a new plotting library. For general plotting syntax, layout guides, and attribute reference, read the official ",
                     A(
                         :href => "https://docs.makie.org/",
                         :target => "_blank",
