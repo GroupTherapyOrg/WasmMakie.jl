@@ -79,7 +79,7 @@ function _build_orbit3d_wave(
     return fig
 end
 
-@island hydrate = :visible function Orbit3DWave()
+@island hydrate = :eager function Orbit3DWave()
     az_deg, set_az_deg = create_signal(Int64(230))
     el_deg, set_el_deg = create_signal(Int64(23))
     zoom_pct, set_zoom_pct = create_signal(Int64(100))

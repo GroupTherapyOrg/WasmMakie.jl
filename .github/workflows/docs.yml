@@ -37,10 +37,14 @@ jobs:
 
       - name: Verify interactive docs islands compiled
         run: |
+          test -s docs/dist/_therapy/islands/orbit3dwave.wasm
+          test -s docs/dist/_therapy/islands/orbit3dlorenz.wasm
           test -s docs/dist/_therapy/islands/heroplot.wasm
           test -s docs/dist/_therapy/islands/livedashboard.wasm
           test -s docs/dist/_therapy/islands/darkmodetoggle.wasm
+          grep -F 'window.TherapyHydrate["orbit3dwave"]' docs/dist/index.html
           grep -F 'window.TherapyHydrate["heroplot"]' docs/dist/index.html
+          grep -F 'window.TherapyHydrate["orbit3dlorenz"]' docs/dist/gallery/index.html
           grep -F 'window.TherapyHydrate["livedashboard"]' docs/dist/gallery/index.html
           grep -F 'rel="icon" type="image/svg+xml"' docs/dist/index.html
 

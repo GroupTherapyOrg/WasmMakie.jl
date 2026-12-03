@@ -111,16 +111,10 @@ end"""
         :class => "space-y-12",
         Div(
             :class => "space-y-4",
-            Div(
-                :class => "flex flex-wrap items-center gap-2",
-                Span(:class => "wm-badge wm-badge-accent", "v0.3.0 Showcase"),
-                Span(:class => "wm-badge", "Zero PNGs"),
-                Span(:class => "wm-badge", "Pure Julia WasmGC + Canvas2D"),
-            ),
             H1(:class => "wm-display text-3xl sm:text-4xl", "Interactive 2D & 3D Gallery"),
             P(
                 :class => "wm-lede",
-                "Every figure on this page is rendered live onto HTML Canvas2D by WasmMakie. Start with a 5-line snippet, drag the interactive 3D Axis3 scenes directly in WasmGC, or filter the full recipe catalog below.",
+                "Every figure below renders directly onto HTML Canvas2D with zero PNGs. Start with a 5-line snippet, drag the interactive 3D scenes in WasmGC, or filter the full recipe catalog.",
             ),
             # BeautifulMakie-inspired category filter pills
             Div(
@@ -263,36 +257,6 @@ end"""
                 ".",
             ),
             GalleryGrid(),
-        ),
-        RawHtml(
-            """<script>(function(){
-var bar=document.getElementById('wm-gallery-filters');
-if(!bar)return;
-bar.addEventListener('click',function(e){
-  var btn=e.target.closest('[data-filter-cat]');
-  if(!btn)return;
-  var cat=btn.getAttribute('data-filter-cat');
-  bar.querySelectorAll('[data-filter-cat]').forEach(function(b){
-    b.setAttribute('data-active',b===btn?'true':'false');
-  });
-  document.querySelectorAll('[data-gallery-section]').forEach(function(sec){
-    var sc=sec.getAttribute('data-gallery-section');
-    if(cat==='all'){sec.style.display='';return;}
-    if(sc==='grid'){
-      sec.style.display=(cat==='starters')?'none':'';
-    }else{
-      sec.style.display=(sc===cat)?'':'none';
-    }
-  });
-  var grid=document.getElementById('wm-recipe-grid');
-  if(grid){
-    grid.querySelectorAll('[data-gallery-card]').forEach(function(card){
-      var cc=card.getAttribute('data-gallery-cat');
-      card.style.display=(cat==='all'||cc===cat)?'':'none';
-    });
-  }
-});
-})();</script>""",
         ),
     )
 

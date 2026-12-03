@@ -1,8 +1,8 @@
 """
     WasmMakie
 
-Makie's plotting API rendered through HTML Canvas2D and compiled natively to
-WebAssembly GC (WasmGC) via `WasmTarget.jl` v0.6.
+Makie's 2D (`Axis`) and 3D (`Axis3`) plotting API rendered through HTML Canvas2D
+and compiled natively to WebAssembly GC (WasmGC) via `WasmTarget.jl`.
 
 WasmMakie is a standalone, host-agnostic plotting backend designed for near
 1-to-1 drop-in parity with `CairoMakie.jl`:

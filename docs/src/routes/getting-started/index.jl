@@ -126,9 +126,9 @@ end"""
             H2(:id => "install", :class => "wm-h2", "Install"),
             P(
                 :class => "wm-prose",
-                "WasmMakie.jl is registered in Julia's General registry. It requires Julia 1.12 or 1.13 and depends only on ",
+                "WasmMakie.jl is registered in Julia's General registry and depends only on ",
                 c("WasmTarget"),
-                " v0.7 and ",
+                " and ",
                 c("Base64"),
                 ".",
             ),
@@ -210,9 +210,8 @@ end"""
             H2(:id => "axis3-3d", :class => "wm-h2", "3D Axis3 Engine"),
             P(
                 :class => "wm-prose",
-                "Starting in v0.3.0, ",
                 c("Axis3"),
-                " is a first-class pure-Julia 3D engine compiled directly to WasmGC and HTML Canvas2D with zero external 3D JavaScript libraries. It follows Makie v0.24's exact ",
+                " is a pure-Julia 3D engine compiled directly to WasmGC and HTML Canvas2D with zero external 3D JavaScript libraries. It implements Makie's ",
                 c("azimuth"),
                 ", ",
                 c("elevation"),

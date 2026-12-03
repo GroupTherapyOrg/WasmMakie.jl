@@ -452,7 +452,9 @@ function canvas2d_setup_hidpi(canvas, cssWidth, cssHeight, dpr) {
   if (canvas.height !== h) canvas.height = h;
   if (canvas.style) {
     canvas.style.width = cssWidth + 'px';
-    canvas.style.height = cssHeight + 'px';
+    canvas.style.maxWidth = '100%';
+    canvas.style.aspectRatio = cssWidth + ' / ' + cssHeight;
+    canvas.style.height = 'auto';
   }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -487,8 +489,10 @@ function canvas2d_frame_presenter(front) {
   let frame = canvas2d_create_back_buffer(front.width, front.height);
   let requested = 0, presented = 0, scheduled = false;
   const sync_size = () => {
-    if (frame.width !== front.width || frame.height !== front.height)
-      frame = canvas2d_create_back_buffer(front.width, front.height);
+    const fw = Math.max(1, Number(front.width) || 1);
+    const fh = Math.max(1, Number(front.height) || 1);
+    if (frame.width !== fw) frame.width = fw;
+    if (frame.height !== fh) frame.height = fh;
   };
   const present = () => {
     const token = ++requested;

@@ -180,8 +180,8 @@
     width: 100%;
   }
   .wasmmakie-figure canvas {
-    width: 100%;
-    height: auto;
+    width: 100% !important;
+    height: auto !important;
     display: block;
   }
 }

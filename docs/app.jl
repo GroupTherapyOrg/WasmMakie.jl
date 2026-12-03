@@ -6,7 +6,7 @@
 #   julia --project=docs docs/app.jl build               # Build static site to docs/dist
 #   julia --project=docs docs/app.jl preview --port 4177 # Serve built docs/dist locally over HTTP
 #
-# Built with Therapy.jl v0.4 + WasmTarget.jl v0.7 + WasmMakie.jl v0.3.0.
+# Built with Therapy.jl, WasmTarget.jl, and WasmMakie.jl.
 
 if !haskey(ENV, "JULIA_PROJECT")
     using Pkg
@@ -17,14 +17,8 @@ using LinearAlgebra
 using Statistics
 using Therapy
 using WasmMakie
-
-# Register WasmMakie as the Canvas2D host provider so @island plots compile
-# against its 72-op "canvas2d" host module and embed its JS glue cleanly.
-Therapy.register_canvas_provider!(
-    name = "WasmMakie",
-    import_specs = WasmMakie.import_specs,
-    js_glue = WasmMakie.js_glue,
-)
+# WasmMakieTherapyExt auto-registers WasmMakie as Therapy's Canvas2D provider
+# and enables direct Figure / FigureAxisPlot rendering inside VNode trees.
 
 cd(@__DIR__)
 

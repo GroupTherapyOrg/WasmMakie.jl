@@ -56,7 +56,12 @@ globalThis.requestAnimationFrame = (f) => { raf.push(f); return raf.length; };
 const frontCtx = new Proxy({}, { get: (_, p) => p === 'canvas' ? front : () => {}, set: () => true });
 const front = { width: 640, height: 480, dataset: {}, getContext: () => frontCtx };
 const presenter = api.canvas2d_frame_presenter(front);
-if (!(presenter.target instanceof OffscreenCanvas)) { console.error('presenter has no detached buffer'); process.exit(1); }
+const initialTarget = presenter.target;
+if (!(initialTarget instanceof OffscreenCanvas)) { console.error('presenter has no detached buffer'); process.exit(1); }
+front.width = 800; front.height = 500;
+if (presenter.target !== initialTarget || initialTarget.width !== 800 || initialTarget.height !== 500) {
+  console.error('presenter did not resize back-buffer in place'); process.exit(1);
+}
 presenter.present(); presenter.present(); presenter.present();
 if (raf.length !== 1) { console.error('presenter did not coalesce animation frame'); process.exit(1); }
 raf.shift()();

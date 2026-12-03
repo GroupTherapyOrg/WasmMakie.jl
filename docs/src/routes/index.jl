@@ -189,119 +189,100 @@ Colorbar(fig[1, 2], sf; label = "Amplitude")
 save("sombrero3d.html", fig)"""
 
     return Div(
-        :class => "space-y-16",
-        # Hero
+        :class => "space-y-14",
+        # Side-by-side visual-first hero (~1/4 copy, ~3/4 live interactive 3D stage)
         Section(
-            :class => "space-y-6 pt-2 max-w-3xl",
+            :class =>
+                "grid grid-cols-1 lg:grid-cols-[minmax(250px,1.05fr)_minmax(0,2.95fr)] items-center gap-8 lg:gap-10 pt-1",
             Div(
-                :class => "flex flex-wrap items-center gap-2",
-                Span(:class => "wm-badge wm-badge-accent", "v0.3.0"),
-                Span(:class => "wm-badge wm-badge-accent", "3D Axis3"),
-                Span(:class => "wm-badge", "WasmTarget v0.7"),
-                Span(:class => "wm-badge", "Julia 1.12 / 1.13"),
-            ),
-            H1(
-                :class => "wm-display text-4xl sm:text-5xl lg:text-[3.35rem]",
-                "CairoMakie 2D & 3D plots, compiled to WebAssembly.",
-            ),
-            P(
-                :class => "wm-lede max-w-2xl",
-                "WasmMakie.jl implements Makie's 2D ",
-                c("Axis"),
-                " and 3D ",
-                c("Axis3"),
-                " plotting APIs in pure Julia and compiles directly to WasmGC and HTML Canvas2D. Swap one import line, keep your ",
-                c("Figure"),
-                ", recipes, colormaps, legends, and ",
-                c("Colorbar"),
-                " code, and run interactive 2D and drag-to-orbit 3D plots in any browser with no Julia server and no Three.js.",
+                :class => "space-y-5",
+                Div(
+                    :class => "space-y-3",
+                    H1(
+                        :class =>
+                            "wm-display text-3xl sm:text-[2.25rem] lg:text-[2.35rem] leading-[1.08]",
+                        "Makie 2D & 3D plots in WebAssembly.",
+                    ),
+                    P(
+                        :class => "wm-lede text-[0.975rem] leading-relaxed",
+                        "Pure-Julia ",
+                        c("Axis"),
+                        " and ",
+                        c("Axis3"),
+                        " compiled to WasmGC + Canvas2D — zero Julia server, zero Three.js.",
+                    ),
+                ),
+                Div(
+                    :class => "flex flex-wrap items-center gap-2.5",
+                    A(
+                        :href => docs_href("/getting-started/"),
+                        :class => "wm-btn wm-btn-primary",
+                        "Get Started",
+                    ),
+                    A(
+                        :href => docs_href("/gallery/"),
+                        :class => "wm-btn",
+                        "Explore Gallery",
+                    ),
+                ),
             ),
             Div(
-                :class => "flex flex-wrap items-center gap-3 pt-1",
-                A(
-                    :href => docs_href("/getting-started/"),
-                    :class => "wm-btn wm-btn-primary",
-                    "Get Started",
-                ),
-                A(
-                    :href => docs_href("/gallery/"),
-                    :class => "wm-btn",
-                    "Interactive Gallery",
-                ),
-                A(
-                    :href => "https://docs.makie.org/",
-                    :target => "_blank",
-                    :rel => "noopener noreferrer",
-                    :class => "wm-btn",
-                    "CairoMakie / Makie Docs ↗",
+                :class => "min-w-0 space-y-2.5",
+                Orbit3DWave(),
+                Details(
+                    :class => "wm-source",
+                    Summary(
+                        Span("View Julia source for this live 3D surface"),
+                        Span(:class => "text-xs wm-muted", "Axis3 · WasmGC"),
+                    ),
+                    CodeBlock(orbit3d_source; lang = "julia"),
                 ),
             ),
         ),
-        # Live WasmGC Hero Plot (2D)
+        # Live Interactive 2D Plot
         Section(
             :class => "space-y-3",
             Div(
                 :class => "flex flex-wrap items-baseline justify-between gap-2",
-                P(
-                    :class => "text-xs font-mono uppercase tracking-wider wm-muted",
-                    "Live WasmGC Canvas2D (compiled Julia, zero server)",
-                ),
+                H2(:class => "wm-h2 text-xl sm:text-2xl", "Interactive 2D figures in WasmGC"),
                 P(
                     :class => "text-xs wm-muted",
-                    "Click any control to recompute layout, ticks, colormap LUTs, and Canvas2D draw calls in the browser.",
+                    "Layout, ticks, colormap LUTs, and Canvas2D draw calls recompute live in the browser.",
                 ),
             ),
             HeroPlot(),
             Details(
                 :class => "wm-source",
                 Summary(
-                    Span("View Julia source for this live plot"),
+                    Span("View Julia source for this live 2D plot"),
                     Span(:class => "text-xs wm-muted", "HeroPlot.jl"),
                 ),
                 CodeBlock(hero_source; lang = "julia", scroll = true),
             ),
         ),
-        # Live Interactive 3D Axis3 Spotlight
-        Section(
-            :class => "space-y-3",
-            Div(
-                :class => "flex flex-wrap items-baseline justify-between gap-2",
-                P(
-                    :class => "text-xs font-mono uppercase tracking-wider wm-muted",
-                    "New in v0.3.0 · Interactive 3D Axis3 in Pure Julia WasmGC (zero Three.js)",
-                ),
-                P(
-                    :class => "text-xs wm-muted",
-                    "Drag directly on the canvas to orbit in 3D, scroll to zoom, or toggle the wireframe overlay.",
-                ),
-            ),
-            Orbit3DWave(),
-            Details(
-                :class => "wm-source",
-                Summary(
-                    Span("View Julia source for this 3D surface"),
-                    Span(:class => "text-xs wm-muted", "Orbit3DWave.jl"),
-                ),
-                CodeBlock(orbit3d_source; lang = "julia"),
-            ),
-        ),
         # Drop-in Swap from CairoMakie
         Section(
-            :class => "space-y-5",
+            :class => "space-y-4",
             Div(
-                :class => "space-y-2 max-w-3xl",
-                H2(:class => "wm-h2", "Drop-in swap from CairoMakie"),
+                :class => "space-y-1.5 max-w-3xl",
+                H2(:class => "wm-h2", "One-line swap from CairoMakie"),
                 P(
                     :class => "wm-prose",
-                    "WasmMakie follows Makie's 2D and 3D APIs closely so you do not need to learn a new plotting library. For general plotting syntax, layout guides, and attribute reference, read the official ",
+                    "Keep your Makie ",
+                    c("Figure"),
+                    ", ",
+                    c("Axis"),
+                    ", ",
+                    c("Axis3"),
+                    ", recipes, colormaps, and layouts. For full Makie syntax, see ",
                     A(
                         :href => "https://docs.makie.org/",
                         :target => "_blank",
                         :rel => "noopener noreferrer",
                         :class => "wm-link",
-                        "Makie documentation",
+                        "docs.makie.org",
                     ),
-                    ". These docs focus strictly on what is specific to compiling and embedding plots with WasmMakie.",
+                    ".",
                 ),
             ),
             Div(
@@ -312,21 +293,12 @@ save("sombrero3d.html", fig)"""
         ),
         # Two Output Modes
         Section(
-            :class => "space-y-5",
-            Div(
-                :class => "space-y-2 max-w-3xl",
-                H2(:class => "wm-h2", "Two ways to ship a figure"),
-                P(
-                    :class => "wm-prose",
-                    "Use the same ",
-                    c("Figure"),
-                    " code for both static documents and reactive browser apps.",
-                ),
-            ),
+            :class => "space-y-4",
+            H2(:class => "wm-h2", "Two ways to ship a figure"),
             Div(
                 :class => "grid grid-cols-1 md:grid-cols-2 gap-5",
                 Div(
-                    :class => "wm-card p-6 space-y-3",
+                    :class => "wm-card p-6 space-y-2.5",
                     Div(
                         :class => "flex items-center justify-between gap-2",
                         H3(:class => "wm-h3", "1. Static HTML Replay"),
@@ -338,13 +310,11 @@ save("sombrero3d.html", fig)"""
                         c("save(\"plot.html\", fig)"),
                         " or ",
                         c("html_snippet(fig; hidpi = true)"),
-                        " to record the Canvas2D command stream and bundle the lightweight replayer and fonts into one self-contained HTML fragment. Ideal for reports, static docs, and ",
-                        c("MIME\"text/html\""),
-                        " display.",
+                        " to embed a self-contained Canvas2D replay stream with bundled fonts.",
                     ),
                 ),
                 Div(
-                    :class => "wm-card p-6 space-y-3",
+                    :class => "wm-card p-6 space-y-2.5",
                     Div(
                         :class => "flex items-center justify-between gap-2",
                         H3(:class => "wm-h3", "2. Live Compiled WasmGC"),
@@ -358,28 +328,17 @@ save("sombrero3d.html", fig)"""
                         c("@island"),
                         " using ",
                         c("render!(fig, WasmCtx())"),
-                        ". Data computation, tick finding, layout solving, and all 72 Canvas2D calls execute client-side inside WasmGC.",
+                        " to run compute and drawing client-side.",
                     ),
                 ),
             ),
         ),
         # GroupTherapy Stack Overview
         Section(
-            :class => "space-y-5",
+            :class => "space-y-4",
             Div(
                 :class => "flex flex-wrap items-end justify-between gap-3",
-                Div(
-                    :class => "space-y-2 max-w-2xl",
-                    H2(:class => "wm-h2", "Built for the GroupTherapy stack"),
-                    P(
-                        :class => "wm-prose",
-                        "WasmMakie stays host-agnostic (depending only on ",
-                        c("WasmTarget"),
-                        " v0.7 and ",
-                        c("Base64"),
-                        ") and plugs cleanly into every layer of the stack.",
-                    ),
-                ),
+                H2(:class => "wm-h2", "Built for the GroupTherapy stack"),
                 A(
                     :href => docs_href("/stack/"),
                     :class => "wm-btn wm-btn-sm",
@@ -389,51 +348,41 @@ save("sombrero3d.html", fig)"""
             Div(
                 :class => "grid grid-cols-1 md:grid-cols-3 gap-5",
                 Div(
-                    :class => "wm-card p-6 space-y-2.5",
+                    :class => "wm-card p-6 space-y-2",
                     Div(
                         :class => "flex items-center justify-between gap-2",
                         H3(:class => "wm-h3", "WasmTarget.jl"),
-                        Span(:class => "wm-badge", "v0.7.0"),
+                        Span(:class => "wm-badge", "Compiler"),
                     ),
                     P(
                         :class => "wm-prose text-sm",
-                        "Compiles plotting kernels plus pure-Julia ",
+                        "Compiles plotting kernels alongside pure-Julia ",
                         c("LinearAlgebra"),
                         ", ",
                         c("Random"),
                         ", and ",
                         c("StatsBase"),
-                        " directly to WasmGC with passive ",
-                        c("array.new_data"),
-                        " LUTs and ",
-                        c("WasmMakie.js_glue()"),
-                        ".",
+                        " directly to WasmGC.",
                     ),
                 ),
                 Div(
-                    :class => "wm-card p-6 space-y-2.5",
+                    :class => "wm-card p-6 space-y-2",
                     Div(
                         :class => "flex items-center justify-between gap-2",
                         H3(:class => "wm-h3", "Therapy.jl"),
-                        Span(:class => "wm-badge", "v0.4.0"),
+                        Span(:class => "wm-badge", "Web Framework"),
                     ),
                     P(
                         :class => "wm-prose text-sm",
                         "Reactive ",
                         c("@island"),
-                        " plots driven by ",
-                        c("create_signal"),
-                        " and ",
-                        c("create_effect"),
-                        ", streaming external ",
+                        " plots driven by signals and effects, streaming external ",
                         c(".wasm"),
-                        " modules, and lazy ",
-                        c("hydrate = :visible"),
-                        " loading.",
+                        " modules with lazy hydration.",
                     ),
                 ),
                 Div(
-                    :class => "wm-card p-6 space-y-2.5",
+                    :class => "wm-card p-6 space-y-2",
                     Div(
                         :class => "flex items-center justify-between gap-2",
                         H3(:class => "wm-h3", "Snapshot.jl"),
@@ -441,9 +390,9 @@ save("sombrero3d.html", fig)"""
                     ),
                     P(
                         :class => "wm-prose text-sm",
-                        "Exports interactive Pluto notebook plots into standalone, zero-server client-side WasmGC bundles using the same flicker-free ",
+                        "Exports interactive Pluto notebooks into standalone client-side WasmGC bundles with flicker-free ",
                         c("OffscreenCanvas"),
-                        " presenter.",
+                        " presentation.",
                     ),
                 ),
             ),

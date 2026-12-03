@@ -184,7 +184,29 @@ function Layout(content)
         ),
         RawHtml(
             """<script>(function(){
-document.addEventListener('click',function(e){var menu=document.querySelector('[data-mobile-nav]');if(menu&&menu.open&&(!menu.contains(e.target)||e.target.closest('[data-mobile-nav] a')))menu.removeAttribute('open');});
+document.addEventListener('click',function(e){
+  var menu=document.querySelector('[data-mobile-nav]');
+  if(menu&&menu.open&&(!menu.contains(e.target)||e.target.closest('[data-mobile-nav] a')))menu.removeAttribute('open');
+  var fbtn=e.target.closest('#wm-gallery-filters [data-filter-cat]');
+  if(fbtn){
+    var bar=document.getElementById('wm-gallery-filters');
+    var cat=fbtn.getAttribute('data-filter-cat');
+    if(bar){bar.querySelectorAll('[data-filter-cat]').forEach(function(b){b.setAttribute('data-active',b===fbtn?'true':'false');});}
+    document.querySelectorAll('[data-gallery-section]').forEach(function(sec){
+      var sc=sec.getAttribute('data-gallery-section');
+      if(cat==='all'){sec.style.display='';return;}
+      if(sc==='grid'){sec.style.display=(cat==='starters')?'none':'';}
+      else{sec.style.display=(sc===cat)?'':'none';}
+    });
+    var grid=document.getElementById('wm-recipe-grid');
+    if(grid){
+      grid.querySelectorAll('[data-gallery-card]').forEach(function(card){
+        var cc=card.getAttribute('data-gallery-cat');
+        card.style.display=(cat==='all'||cc===cat)?'':'none';
+      });
+    }
+  }
+});
 document.addEventListener('keydown',function(e){var menu=document.querySelector('[data-mobile-nav]');if(e.key==='Escape'&&menu&&menu.open){menu.removeAttribute('open');var s=menu.querySelector('summary');if(s)s.focus();}});
 function bindOrbit3D(){
   document.querySelectorAll('[data-orbit3d]').forEach(function(root){
