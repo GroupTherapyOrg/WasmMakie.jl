@@ -1,11 +1,6 @@
-# ── GalleryGrid (WASMMAKIE U-004) ──
-# The ENTIRE core-corpus (the ratchet that gates releases) rendered at build
-# time through the embedding contract: html_snippet(fig) = <canvas> + the
-# recorded Canvas2D command stream + the bundled replayer. What you see on
-# the gallery page is exactly what ships to any host — no screenshots.
-#
-# Fonts: the FIRST snippet embeds the bundled Makie FontFaces (registered
-# document-wide); the rest reuse them with fonts=false.
+# GalleryGrid.jl: Renders the full 2D recipe gallery at build time via
+# WasmMakie.html_snippet (Canvas2D command stream + bundled replayer, no PNGs).
+
 import WasmMakie as WM
 using Therapy: RawHtml
 
@@ -14,20 +9,35 @@ include(normpath(joinpath(@__DIR__, "..", "..", "..", "reftests", "core_corpus.j
 const GALLERY_W = 400.0
 const GALLERY_H = 300.0
 
+function _clean_scene_title(raw::AbstractString)::String
+    s = replace(raw, r"^(core|recipes|axis|legend|colorbar|layout): " => "")
+    s = replace(s, "wave-1 annotations" => "reference lines, spans & segments")
+    s = replace(s, "axislegend rt" => "axislegend (top-right)")
+    s = replace(s, "stairs pre" => "stairs (step plot)")
+    s = replace(s, "2x2 grid" => "2×2 subplot grid")
+    return uppercasefirst(s)
+end
+
 function GalleryGrid()
     first_snippet = true
     cells = map(CoreCorpus.CORPUS) do scene
         fig = WM.Figure(size = (GALLERY_W, GALLERY_H))
         scene.build_core(fig)
-        snippet = WM.html_snippet(fig; fonts = first_snippet)
+        snippet = WM.html_snippet(fig; fonts = first_snippet, hidpi = true)
         first_snippet = false
-        name = replace(scene.name, r"^(core|recipes): " => "")
+        title = _clean_scene_title(scene.name)
         Div(
-            :class => "rounded-lg border border-warm-200 dark:border-warm-800 overflow-hidden bg-white",
-            Div(:class => "px-3 pt-2",
-                Span(:class => "text-sm font-semibold text-warm-800", name)),
-            Div(:class => "p-1 gallery-canvas", RawHtml(snippet)),
+            :class => "wm-stage flex flex-col",
+            Div(
+                :class =>
+                    "px-3.5 py-2 border-b border-[var(--hairline)] bg-[var(--surface-2)]/60 flex items-center justify-between gap-2",
+                Span(
+                    :class => "text-xs font-mono font-medium text-[var(--text)] truncate",
+                    title,
+                ),
+            ),
+            Div(:class => "p-1.5 bg-white", RawHtml(snippet)),
         )
     end
-    Div(:class => "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4", cells...)
+    return Div(:class => "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5", cells...)
 end

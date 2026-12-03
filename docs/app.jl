@@ -1,37 +1,90 @@
 #!/usr/bin/env julia
 # WasmMakie.jl Documentation Site
 #
-# Usage (from WasmMakie.jl root directory):
-#   julia --project=docs docs/app.jl dev    # Development server with HMR
-#   julia --project=docs docs/app.jl build  # Build static site to docs/dist
+# Usage (from WasmMakie.jl root directory, Julia 1.12 or 1.13):
+#   julia --project=docs docs/app.jl dev                 # Development server with HMR
+#   julia --project=docs docs/app.jl build               # Build static site to docs/dist
+#   julia --project=docs docs/app.jl preview --port 4177 # Serve built docs/dist locally over HTTP
 #
-# Dogfooding (U-004): every plot on this site is rendered BY WasmMakie —
-# the gallery through the embedding contract (html_snippet: recorded
-# command stream + bundled replayer), the live dashboard as a Therapy
-# @island compiled to wasm through the generic canvas provider.
+# Built with Therapy.jl v0.4 + WasmTarget.jl v0.7 + WasmMakie.jl v0.2.2.
 
 if !haskey(ENV, "JULIA_PROJECT")
     using Pkg
     Pkg.activate(@__DIR__)
 end
 
+using LinearAlgebra
+using Statistics
 using Therapy
 using WasmMakie
 
-# Islands on this site draw through WasmMakie's canvas2d import surface —
-# the same generic provider contract any host uses (Therapy E-002).
-Therapy.register_canvas_provider!(name = "WasmMakie",
-    import_specs = WasmMakie.import_specs, js_glue = WasmMakie.js_glue)
+# Register WasmMakie as the Canvas2D host provider so @island plots compile
+# against its 72-op "canvas2d" host module and embed its JS glue cleanly.
+Therapy.register_canvas_provider!(
+    name = "WasmMakie",
+    import_specs = WasmMakie.import_specs,
+    js_glue = WasmMakie.js_glue,
+)
 
 cd(@__DIR__)
+
+const IS_BUILD = !isempty(ARGS) && ARGS[1] == "build"
+const IS_BUILT_MODE = !isempty(ARGS) && ARGS[1] in ("build", "preview")
+ENV["THERAPY_BASE"] = get(ENV, "THERAPY_BASE", IS_BUILT_MODE ? "/WasmMakie.jl" : "")
+
+function _svg_data_uri(path::AbstractString)::String
+    raw = strip(read(path, String))
+    compact = replace(raw, r"\s+" => " ")
+    encoded = replace(
+        compact,
+        "%" => "%25",
+        "#" => "%23",
+        "<" => "%3C",
+        ">" => "%3E",
+        "\"" => "'",
+        " " => "%20",
+    )
+    return "data:image/svg+xml," * encoded
+end
+
+const DOCS_FAVICON = _svg_data_uri(joinpath(@__DIR__, "assets", "wasmmakie.svg"))
+
+const DOCS_HEAD_EXTRA = """<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">"""
 
 app = App(
     routes_dir = "src/routes",
     components_dir = "src/components",
     title = "WasmMakie.jl",
     output_dir = "dist",
-    base_path = "/WasmMakie.jl",
-    layout = :Layout
+    base_path = ENV["THERAPY_BASE"],
+    layout = :Layout,
+    favicon = DOCS_FAVICON,
+    head_extra = DOCS_HEAD_EXTRA,
+    prism_languages = ["julia", "bash", "javascript"],
 )
 
 Therapy.run(app)
+
+# Post-build: version the generated stylesheet URL so browsers never pair a
+# cached stylesheet with newly deployed HTML. No-op in dev/preview modes.
+if IS_BUILD && isdir(app.output_dir)
+    asset_version = get(ENV, "GITHUB_RUN_ID", get(ENV, "GITHUB_SHA", "local"))
+    base = rstrip(ENV["THERAPY_BASE"], '/')
+    stylesheet_href = isempty(base) ? "/styles.css" : "$(base)/styles.css"
+    versioned_href = "$(stylesheet_href)?v=$(asset_version)"
+    for (root, _, files) in walkdir(app.output_dir)
+        for f in files
+            endswith(f, ".html") || continue
+            path = joinpath(root, f)
+            content = read(path, String)
+            if occursin("href=\"$(stylesheet_href)\"", content)
+                content = replace(
+                    content,
+                    "href=\"$(stylesheet_href)\"" => "href=\"$(versioned_href)\"";
+                    count = 1,
+                )
+                write(path, content)
+            end
+        end
+    end
+end

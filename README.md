@@ -15,10 +15,10 @@
 
 </div>
 
-**WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D drop-in parity to the browser. Tick finding, layout solving, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl) v0.6. No Julia server, no precomputed screenshots, and zero web-framework lock-in.
+**WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D drop-in parity to the browser. Tick finding, layout solving, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl) v0.7. No Julia server, no precomputed screenshots, and zero web-framework lock-in.
 
 - **Live docs and gallery:** [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
-- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.6, and `Base64` (100% host-agnostic).
+- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.7, and `Base64` (100% host-agnostic).
 
 ## Drop-in swap from CairoMakie
 
@@ -105,7 +105,7 @@ using Pkg
 Pkg.add("WasmMakie")
 ```
 
-Requires Julia 1.12 or 1.13. Depends only on `WasmTarget` v0.6 and `Base64`.
+Requires Julia 1.12 or 1.13. Depends only on `WasmTarget` v0.7 and `Base64`.
 
 ### 1. Build-time HTML replay (zero Wasm)
 
@@ -128,7 +128,7 @@ snippet = html_snippet(fig; hidpi = true)
 
 ### 2. Live WasmGC module in the browser
 
-For interactive client-side recomputation, compile a Julia plotting kernel directly to WasmGC with `compile_figure` and embed it with `wasm_html_snippet`. All 72 Canvas2D host ops lower to native `ccall((:op, "canvas2d"), ...)` imports and `wasm:js-string` builtins via `WasmTarget.jl` v0.6.
+For interactive client-side recomputation, compile a Julia plotting kernel directly to WasmGC with `compile_figure` and embed it with `wasm_html_snippet`. All 72 Canvas2D host ops lower to native `ccall((:op, "canvas2d"), ...)` imports and `wasm:js-string` builtins via `WasmTarget.jl` v0.7.
 
 ```julia
 using WasmMakie

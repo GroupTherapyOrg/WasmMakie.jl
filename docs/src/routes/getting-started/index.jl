@@ -1,107 +1,553 @@
+# routes/getting-started/index.jl: Install, CairoMakie 2D parity, concrete-type tips, and scope.
+
 () -> begin
-    Div(:class => "space-y-10 max-w-3xl",
-        H1(:class => "text-3xl font-serif font-bold text-warm-900 dark:text-warm-100", "Getting Started"),
+    c(s) = Code(:class => "wm-code", s)
 
-        Div(:class => "space-y-4",
-            H2(:class => "text-2xl font-serif font-semibold text-warm-900 dark:text-warm-100", "Install"),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "WasmMakie has zero dependencies and registration in General is in flight. Until it lands:"),
-            Pre(:class => "bg-warm-900 dark:bg-warm-950 text-warm-200 p-6 rounded-lg overflow-x-auto border border-warm-800",
-                Code(:class => "language-julia text-sm font-mono",
-                    """using Pkg
-Pkg.add(url = "https://github.com/GroupTherapyOrg/WasmMakie.jl")""")
-            ),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "Julia 1.12+. Rendering figures to HTML needs nothing else; compiling them to wasm additionally uses ",
-                A(:href => "https://github.com/GroupTherapyOrg/WasmTarget.jl", :target => "_blank",
-                  :class => "text-accent-500 hover:text-accent-600 underline", "WasmTarget.jl"),
-                " (usually via a host framework — see below)."
+    sections = Tuple{
+        String,
+        String,
+    }[
+        ("install", "Install"),
+        ("cairo-drop-in", "Drop-in from CairoMakie"),
+        ("static-and-wasm", "Static HTML vs WasmGC"),
+        ("parity-surface", "CairoMakie 2D Parity"),
+        ("concrete-types", "Concrete-Type Tips"),
+        ("out-of-scope", "Out of Scope"),
+    ]
+
+    install_code = """using Pkg
+Pkg.add("WasmMakie")"""
+
+    static_code = """using WasmMakie
+
+fig = Figure(size = (640, 420))
+ax = Axis(fig[1, 1]; title = "Damped Sine", xlabel = "t", ylabel = "y")
+xs = collect(range(0.0, 10.0; length = 200))
+ys = exp.(-0.2 .* xs) .* sin.(2.0 .* xs)
+lines!(ax, xs, ys; linewidth = 2.2)
+
+# Save a standalone HTML page
+save("plot.html", fig)
+
+# Or generate an embeddable HTML fragment (set fonts = false after the first plot on a page)
+snippet = html_snippet(fig; hidpi = true)"""
+
+    wasm_code = """using WasmMakie
+
+function draw_wave()
+    fig = Figure(size = (640.0, 420.0))
+    ax = Axis(fig[1, 1]; title = "Live WasmGC Plot", xlabel = "x", ylabel = "sin(x)")
+    xs = collect(range(0.0, 2pi; length = 120))
+    lines!(ax, xs, sin.(xs); color = :steelblue, linewidth = 2.5)
+    render!(fig, WasmCtx())
+    return nothing
+end
+
+wasm_bytes = compile_figure(draw_wave, ())
+html = "<!doctype html><html><body>" *
+    wasm_html_snippet(wasm_bytes, "draw_wave"; width = 640, height = 420) *
+    "</body></html>"
+write("live_plot.html", html)"""
+
+    concrete_code = """import WasmMakie as WM
+using WasmMakie: heatmap!, lines!
+
+function draw_field(freq::Int64)
+    f = Float64(freq)
+    fig = WM.Figure(size = (640.0, 360.0))
+
+    ax1 = WM.Axis(fig[1, 1]; title = "Wave", xlabel = "x", ylabel = "y")
+    xs = Float64[]
+    ys = Float64[]
+    n = Int64(100)
+    i = Int64(0)
+    while i < n
+        x = Float64(i) / Float64(n - Int64(1)) * 6.283185307179586
+        push!(xs, x)
+        push!(ys, sin(f * x))
+        i = i + Int64(1)
+    end
+    lines!(ax1, xs, ys; color = WM.Cycled(1), linewidth = 2.0)
+
+    ax2 = WM.Axis(fig[1, 2]; title = "Field", xlabel = "x", ylabel = "y")
+    nx = Int64(24)
+    ny = Int64(16)
+    ex = collect(range(0.0, 6.283185307179586; length = nx + Int64(1)))
+    ey = collect(range(0.0, 3.141592653589793; length = ny + Int64(1)))
+    vals = Float64[]
+    col = Int64(0)
+    while col < ny
+        row = Int64(0)
+        while row < nx
+            push!(
+                vals,
+                sin(f * Float64(row) / Float64(nx)) * cos(Float64(col) / Float64(ny)),
             )
+            row = row + Int64(1)
+        end
+        col = col + Int64(1)
+    end
+    hm = heatmap!(ax2, ex, ey, vals, nx, ny; colormap = :viridis)
+    WM.Colorbar(fig[1, 3], hm)
+
+    WM.render!(fig, WM.WasmCtx())
+    return nothing
+end"""
+
+    body = Div(
+        :class => "space-y-12",
+        # Header
+        Div(
+            :class => "space-y-3",
+            H1(:class => "wm-display text-3xl sm:text-4xl", "Getting Started & Parity"),
+            P(
+                :class => "wm-lede",
+                "Install WasmMakie, swap over from CairoMakie, check supported 2D recipes, and keep compiled browser plots concretely typed.",
+            ),
         ),
-
-        Div(:class => "space-y-4",
-            H2(:class => "text-2xl font-serif font-semibold text-warm-900 dark:text-warm-100", "First figure"),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "The API is Makie's. One naming caveat when a host also exports HTML tags (like Therapy's ",
-                Code(:class => "text-accent-500 font-mono", "Figure"),
-                " element): import the package qualified."
+        # 1. Install
+        Section(
+            :class => "space-y-4",
+            H2(:id => "install", :class => "wm-h2", "Install"),
+            P(
+                :class => "wm-prose",
+                "WasmMakie.jl is registered in Julia's General registry. It requires Julia 1.12 or 1.13 and depends only on ",
+                c("WasmTarget"),
+                " v0.7 and ",
+                c("Base64"),
+                ".",
             ),
-            Pre(:class => "bg-warm-900 dark:bg-warm-950 text-warm-200 p-6 rounded-lg overflow-x-auto border border-warm-800",
-                Code(:class => "language-julia text-sm font-mono",
-                    """import WasmMakie as WM
-using WasmMakie: lines!, scatter!, heatmap!, barplot!
-
-fig = WM.Figure(size = (600.0, 400.0))
-ax  = WM.Axis(fig[1, 1]; title = "waves", xlabel = "x", ylabel = "sin(x)")
-
-xs = collect(0.0:0.05:6.3)
-lines!(ax, xs, [sin(x) for x in xs]; linewidth = 2.0)
-scatter!(ax, [1.0, 2.0, 3.0], [0.8, 0.9, 0.1]; color = :red)
-
-# A self-contained HTML fragment: <canvas> + recorded command
-# stream + replayer. Drop it into any page.
-write("plot.html", WM.html_snippet(fig))""")
-            ),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "Layout follows Makie's grid model: ",
-                Code(:class => "text-accent-500 font-mono", "WM.Axis(fig[1, 2])"),
-                " places a second axis in column 2, ",
-                Code(:class => "text-accent-500 font-mono", "WM.Colorbar(fig[1, 2], hm)"),
-                " attaches a colorbar to a heatmap. ",
-                "Over 20 recipes ship today — the full set is on the ",
-                A(:href => "/WasmMakie.jl/gallery/", :class => "text-accent-500 hover:text-accent-600 underline", "Gallery"),
-                " page, each rendered live by the shipping pipeline."
-            )
+            CodeBlock(install_code; lang = "julia"),
         ),
-
-        Div(:class => "space-y-4",
-            H2(:class => "text-2xl font-serif font-semibold text-warm-900 dark:text-warm-100", "Numeric conventions"),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "WasmMakie's core is a typed subset of Julia so WasmTarget can compile it. Stick to concrete numeric types:"),
-            Ul(:class => "list-disc pl-6 space-y-2 text-warm-600 dark:text-warm-400",
-                Li(Code(:class => "text-accent-500 font-mono", "Float64"), " positions and sizes (", Code(:class => "text-accent-500 font-mono", "size = (600.0, 400.0)"), ", not ", Code(:class => "font-mono", "(600, 400)"), ")"),
-                Li(Code(:class => "text-accent-500 font-mono", "Vector{Float64}"), " data vectors"),
-                Li("Flat column-major values + edge vectors for ", Code(:class => "text-accent-500 font-mono", "heatmap!(ax, xs, ys, values, nx, ny)")),
-                Li("Colors as symbols (", Code(:class => "text-accent-500 font-mono", ":red"), ") or RGB floats; unset attributes follow Makie's cycling")
+        # 2. Drop-in from CairoMakie
+        Section(
+            :class => "space-y-4",
+            H2(:id => "cairo-drop-in", :class => "wm-h2", "Drop-in from CairoMakie"),
+            P(
+                :class => "wm-prose",
+                "Replace ",
+                c("using CairoMakie"),
+                " with ",
+                c("using WasmMakie"),
+                ". Your ",
+                c("Figure"),
+                ", ",
+                c("Axis"),
+                ", nested ",
+                c("GridLayout"),
+                ", ",
+                c("Colorbar"),
+                ", ",
+                c("Legend"),
+                ", ",
+                c("axislegend"),
+                ", ",
+                c("Label"),
+                ", ",
+                c("Theme"),
+                ", and 2D plot recipes use the same names and keyword arguments.",
             ),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "On the host (outside wasm) ordinary Julia works — these conventions only matter for code that gets compiled into an island."
-            )
+            Div(
+                :class => "wm-note",
+                Strong(
+                    :class => "text-[var(--text)]",
+                    "Looking for general Makie plotting docs? ",
+                ),
+                "WasmMakie intentionally does not duplicate Makie's full reference manual. For layout tutorials, axis attributes, tick formatting, themes, and recipe arguments, refer directly to ",
+                A(
+                    :href => "https://docs.makie.org/",
+                    :target => "_blank",
+                    :rel => "noopener noreferrer",
+                    :class => "wm-link",
+                    "docs.makie.org (CairoMakie / Makie)",
+                ),
+                ".",
+            ),
         ),
-
-        Div(:class => "space-y-4",
-            H2(:class => "text-2xl font-serif font-semibold text-warm-900 dark:text-warm-100", "Interactive figures (wasm)"),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "Static snippets replay a fixed stream. For figures that react to user input, the figure code itself ",
-                "compiles to wasm. With Therapy.jl the whole thing is one ",
-                Code(:class => "text-accent-500 font-mono", "@island"),
-                ":"
+        # 3. Static HTML vs WasmGC
+        Section(
+            :class => "space-y-5",
+            H2(:id => "static-and-wasm", :class => "wm-h2", "Static HTML vs WasmGC"),
+            P(
+                :class => "wm-prose",
+                "For static pages, reports, or notebooks, ",
+                c("save(\"plot.html\", fig)"),
+                " and ",
+                c("html_snippet(fig; hidpi = true)"),
+                " record the Canvas2D draw stream on the host and bundle the small JS replayer and fonts into plain HTML:",
             ),
-            Pre(:class => "bg-warm-900 dark:bg-warm-950 text-warm-200 p-6 rounded-lg overflow-x-auto border border-warm-800",
-                Code(:class => "language-julia text-sm font-mono",
-                    """# host app setup — once
-Therapy.register_canvas_provider!(name = "WasmMakie",
-    import_specs = WasmMakie.import_specs,
-    js_glue      = WasmMakie.js_glue)
-
-@island function LivePlot()
-    freq, set_freq = create_signal(Int64(3))
-    create_effect(() -> begin
-        fig = WM.Figure(size = (600.0, 300.0))
-        ax  = WM.Axis(fig[1, 1]; title = "live")
-        # ... build the figure from freq() ...
-        WM.render!(fig, WM.WasmCtx())   # draws to the island's <canvas>
-    end)
-    Div(Canvas(:width => 600, :height => 300),
-        Button(:on_click => () -> set_freq(freq() + Int64(1)), "+"))
-end""")
+            CodeBlock(static_code; lang = "julia"),
+            P(
+                :class => "wm-prose",
+                "For client-side recomputation in the browser, compile your plotting function with ",
+                c("compile_figure"),
+                " and embed the resulting WasmGC bytes with ",
+                c("wasm_html_snippet"),
+                ":",
             ),
-            P(:class => "text-warm-600 dark:text-warm-400",
-                "The ", A(:href => "/WasmMakie.jl/gallery/", :class => "text-accent-500 hover:text-accent-600 underline", "Gallery"),
-                " page opens with exactly this pattern running live. Hosts other than Therapy use the same two ",
-                "functions through the generic contract — see ",
-                A(:href => "/WasmMakie.jl/embedding/", :class => "text-accent-500 hover:text-accent-600 underline", "Embedding"), "."
-            )
-        )
+            CodeBlock(wasm_code; lang = "julia"),
+        ),
+        # 4. CairoMakie 2D Parity
+        Section(
+            :class => "space-y-4",
+            H2(:id => "parity-surface", :class => "wm-h2", "CairoMakie 2D Parity"),
+            P(
+                :class => "wm-prose",
+                "WasmMakie targets near 1-to-1 visual and API parity with CairoMakie's 2D surface. Every category below runs in pure Julia and compiles to WasmGC Canvas2D:",
+            ),
+            Div(
+                :class => "wm-table-wrap",
+                Table(
+                    :class => "wm-table",
+                    Thead(Tr(Th("Area"), Th("Supported 2D Surface"))),
+                    Tbody(
+                        Tr(
+                            Td("Layout & Blocks"),
+                            Td(
+                                c("Figure"),
+                                ", ",
+                                c("Axis"),
+                                ", nested ",
+                                c("GridLayout"),
+                                ", ",
+                                c("Colorbar"),
+                                ", ",
+                                c("Legend"),
+                                " (",
+                                c("LineElement"),
+                                ", ",
+                                c("MarkerElement"),
+                                ", ",
+                                c("PolyElement"),
+                                "), ",
+                                c("axislegend"),
+                                ", ",
+                                c("Label"),
+                                ", ",
+                                c("Box"),
+                                ", ",
+                                c("colsize!"),
+                                ", ",
+                                c("rowsize!"),
+                                ", ",
+                                c("colgap!"),
+                                ", ",
+                                c("rowgap!"),
+                                ", ",
+                                c("Relative"),
+                                ", ",
+                                c("Fixed"),
+                                ", ",
+                                c("Auto"),
+                                ", ",
+                                c("resize_to_layout!"),
+                            ),
+                        ),
+                        Tr(
+                            Td("Axes, Scales & Ticks"),
+                            Td(
+                                c("identity"),
+                                ", ",
+                                c("log10"),
+                                ", ",
+                                c("log2"),
+                                ", ",
+                                c("log"),
+                                ", ",
+                                c("sqrt"),
+                                ", ",
+                                c("pseudolog10"),
+                                ", ",
+                                c("DataAspect"),
+                                ", ",
+                                c("AxisAspect"),
+                                ", ",
+                                c("xreversed"),
+                                " / ",
+                                c("yreversed"),
+                                ", ",
+                                c("LinearTicks"),
+                                ", ",
+                                c("WilkinsonTicks"),
+                                ", ",
+                                c("limits!"),
+                                ", ",
+                                c("xlims!"),
+                                ", ",
+                                c("ylims!"),
+                                ", ",
+                                c("linkxaxes!"),
+                                " / ",
+                                c("linkyaxes!"),
+                                " / ",
+                                c("linkaxes!"),
+                                ", ",
+                                c("hidedecorations!"),
+                                ", ",
+                                c("hidespines!"),
+                            ),
+                        ),
+                        Tr(
+                            Td("2D Primitives"),
+                            Td(
+                                c("lines!"),
+                                ", ",
+                                c("scatter!"),
+                                ", ",
+                                c("scatterlines!"),
+                                ", ",
+                                c("linesegments!"),
+                                ", ",
+                                c("poly!"),
+                                ", ",
+                                c("band!"),
+                                " (NaN-splitting), ",
+                                c("heatmap!"),
+                                ", ",
+                                c("image!"),
+                                ", ",
+                                c("mesh!"),
+                                ", ",
+                                c("text!"),
+                                ", ",
+                                c("arrows!"),
+                                " / ",
+                                c("arrows2d!"),
+                                ", ",
+                                c("bracket!"),
+                                ", all 16 markers plus ",
+                                c("Char"),
+                                " markers, custom dash patterns",
+                            ),
+                        ),
+                        Tr(
+                            Td("Statistical & Field Recipes"),
+                            Td(
+                                c("barplot!"),
+                                " (",
+                                c("dodge"),
+                                ", ",
+                                c("stack"),
+                                ", horizontal), ",
+                                c("stairs!"),
+                                ", ",
+                                c("stem!"),
+                                ", ",
+                                c("hist!"),
+                                ", ",
+                                c("density!"),
+                                ", ",
+                                c("boxplot!"),
+                                ", ",
+                                c("violin!"),
+                                ", ",
+                                c("crossbar!"),
+                                ", ",
+                                c("waterfall!"),
+                                ", ",
+                                c("pie!"),
+                                ", ",
+                                c("series!"),
+                                ", ",
+                                c("errorbars!"),
+                                ", ",
+                                c("rangebars!"),
+                                ", ",
+                                c("hlines!"),
+                                ", ",
+                                c("vlines!"),
+                                ", ",
+                                c("hspan!"),
+                                ", ",
+                                c("vspan!"),
+                                ", ",
+                                c("ablines!"),
+                                ", ",
+                                c("contour!"),
+                                ", ",
+                                c("contourf!"),
+                                ", ",
+                                c("spy!"),
+                                ", ",
+                                c("ecdfplot!"),
+                                ", plus non-mutating ",
+                                c("lines"),
+                                ", ",
+                                c("scatter"),
+                                ", ... variants",
+                            ),
+                        ),
+                        Tr(
+                            Td("Colors, Colormaps & Themes"),
+                            Td(
+                                c("wong_colors()"),
+                                ", ",
+                                c("Cycled"),
+                                ", hex and CSS color names, ",
+                                c("(color, alpha)"),
+                                ", 25 built-in colormaps (",
+                                c(":viridis"),
+                                ", ",
+                                c(":plasma"),
+                                ", ",
+                                c(":inferno"),
+                                ", ",
+                                c(":magma"),
+                                ", ",
+                                c(":cividis"),
+                                ", ",
+                                c(":turbo"),
+                                ", ",
+                                c(":RdBu"),
+                                ", ",
+                                c(":coolwarm"),
+                                ", ",
+                                c(":roma"),
+                                ", ",
+                                c(":vik"),
+                                ", ...) with ",
+                                c("Reverse"),
+                                " and alpha; ",
+                                c("Theme"),
+                                ", ",
+                                c("set_theme!"),
+                                ", ",
+                                c("with_theme"),
+                                ", ",
+                                c("theme_minimal"),
+                                ", ",
+                                c("theme_dark"),
+                                ", ",
+                                c("theme_black"),
+                                ", ",
+                                c("theme_light"),
+                                ", ",
+                                c("theme_ggplot2"),
+                                ", ",
+                                c("theme_latexfonts"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        # 5. Concrete-Type Tips for WasmGC
+        Section(
+            :class => "space-y-4",
+            H2(:id => "concrete-types", :class => "wm-h2", "Concrete-Type Tips for WasmGC"),
+            P(
+                :class => "wm-prose",
+                "Static HTML replay runs in regular Julia, so any ordinary Makie code works. When you compile a plotting function or Therapy ",
+                c("@island"),
+                " to WasmGC, keep types concrete so ",
+                c("WasmTarget.jl"),
+                " compiles cleanly without dynamic dispatch:",
+            ),
+            Ul(
+                :class => "list-disc pl-6 space-y-2.5 wm-prose",
+                Li(
+                    Strong(
+                        :class => "text-[var(--text)]",
+                        "Use Float64 tuples and vectors: ",
+                    ),
+                    "pass ",
+                    c("size = (640.0, 360.0)"),
+                    " and ",
+                    c("Vector{Float64}"),
+                    " data arrays (avoid heterogeneous ",
+                    c("Vector{Any}"),
+                    ").",
+                ),
+                Li(
+                    Strong(
+                        :class => "text-[var(--text)]",
+                        "Use the flat heatmap overload in WasmGC kernels: ",
+                    ),
+                    c("heatmap!(ax, xs, ys, values, nx, ny)"),
+                    " takes flat column-major ",
+                    c("Vector{Float64}"),
+                    " values and explicit ",
+                    c("Int64"),
+                    " dimensions for minimal generated code.",
+                ),
+                Li(
+                    Strong(
+                        :class => "text-[var(--text)]",
+                        "Keep colormap switches concrete: ",
+                    ),
+                    "return ",
+                    c("WasmMakie.ColormapSpec"),
+                    " (via ",
+                    c("WasmMakie.to_colormap_spec(:viridis)"),
+                    ") when switching colormaps dynamically from a reactive signal.",
+                ),
+                Li(
+                    Strong(
+                        :class => "text-[var(--text)]",
+                        "Qualify Figure alongside HTML libraries: ",
+                    ),
+                    "when pairing with Therapy.jl (which exports HTML's ",
+                    c("Figure"),
+                    " element), use ",
+                    c("import WasmMakie as WM"),
+                    " and call ",
+                    c("WM.Figure"),
+                    " / ",
+                    c("WM.Axis"),
+                    ".",
+                ),
+            ),
+            CodeBlock(concrete_code; lang = "julia"),
+        ),
+        # 6. Intentionally Out of Scope
+        Section(
+            :class => "space-y-4",
+            H2(:id => "out-of-scope", :class => "wm-h2", "Intentionally Out of Scope"),
+            P(
+                :class => "wm-prose",
+                "WasmMakie stays fast and lightweight by focusing tightly on 2D browser Canvas2D rendering. The following Makie features are intentionally outside scope:",
+            ),
+            Ul(
+                :class => "list-disc pl-6 space-y-2.5 wm-prose",
+                Li(
+                    Strong(:class => "text-[var(--text)]", "3D GLMakie scenes: "),
+                    c("Axis3"),
+                    ", ",
+                    c("LScene"),
+                    ", 3D lighting, meshes with camera orbit, and volumetric rendering belong to GPU backends (GLMakie / WGLMakie).",
+                ),
+                Li(
+                    Strong(
+                        :class => "text-[var(--text)]",
+                        "Makie's Observable & window-event runtime: ",
+                    ),
+                    "WasmMakie does not ship Makie's in-process ",
+                    c("Observable"),
+                    " graph or desktop event loop. Instead, hosts like Therapy.jl and Snapshot.jl own reactive state and trigger clean recomputations into the canvas.",
+                ),
+                Li(
+                    Strong(
+                        :class => "text-[var(--text)]",
+                        "Canvas2D pattern fills and runtime LaTeX parsing: ",
+                    ),
+                    "hatch/pattern fills and dynamic LaTeX-after-construction are not implemented on the Canvas2D surface.",
+                ),
+            ),
+            Div(
+                :class => "pt-2 flex flex-wrap gap-3",
+                A(
+                    :href => docs_href("/gallery/"),
+                    :class => "wm-btn wm-btn-primary",
+                    "Explore Live Gallery →",
+                ),
+                A(
+                    :href => docs_href("/stack/"),
+                    :class => "wm-btn",
+                    "GroupTherapy Stack Guide →",
+                ),
+            ),
+        ),
     )
+
+    return PageWithTOC(sections, body)
 end
