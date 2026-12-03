@@ -18,9 +18,41 @@
 # the plot in a browser.
 
 const _EMBED_COUNTER = Ref(0)
+const _REPLAY_JS_LOCK = ReentrantLock()
+const _REPLAY_JS_CACHE = Ref{Union{Nothing, String}}(nothing)
+const _HTML_SHOW_HOOKS_LOCK = ReentrantLock()
+const _HTML_SHOW_HOOKS = Function[]
+
+"""
+    register_html_show_hook!(f::Function)
+
+Register a host display hook `(io::IO, fig::Figure) -> Bool` consulted by
+`Base.show(io, MIME"text/html"(), fig)` before falling back to `html_snippet`.
+Hooks return `true` when they have handled `io` and `false` otherwise.
+"""
+function register_html_show_hook!(f::Function)
+    lock(_HTML_SHOW_HOOKS_LOCK) do
+        f in _HTML_SHOW_HOOKS || push!(_HTML_SHOW_HOOKS, f)
+    end
+    return nothing
+end
+
+# Escape `</` inside inline `<script>` JSON payloads so plot text containing
+# `</script>` cannot prematurely close the script tag (valid RFC 8259 JSON).
+_safe_script_json(s::AbstractString) = replace(String(s), "</" => "<\\/")
 
 "The bundled command-stream replayer (assets/replay.js) source."
-replay_js() = read(joinpath(dirname(@__DIR__), "assets", "replay.js"), String)
+function replay_js()
+    cached = _REPLAY_JS_CACHE[]
+    cached !== nothing && return cached
+    return lock(_REPLAY_JS_LOCK) do
+        cached2 = _REPLAY_JS_CACHE[]
+        cached2 !== nothing && return cached2
+        out = read(joinpath(dirname(@__DIR__), "assets", "replay.js"), String)
+        _REPLAY_JS_CACHE[] = out
+        return out
+    end
+end
 
 function _next_embed_id()
     _EMBED_COUNTER[] += 1
@@ -28,7 +60,7 @@ function _next_embed_id()
 end
 
 """
-    html_snippet(fig::Figure; id = <auto>, fonts = true) -> String
+    html_snippet(fig::Figure; id = <auto>, fonts = true, hidpi = false) -> String
 
 A fully self-contained HTML fragment displaying the figure: canvas element,
 generated glue, bundled fonts (data: URLs), the recorded command stream, and
@@ -48,6 +80,7 @@ function html_snippet(
     h = Int64(round(fig.height))
     faces = fonts ? font_faces_json() : "[]"
     hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h));\n      " : ""
+    stream = _safe_script_json(to_json(r))
     return """
     <div class="wasmmakie-figure">
     <canvas id="$(id)" width="$(w)" height="$(h)"></canvas>
@@ -55,13 +88,17 @@ function html_snippet(
     (function () {
     $(js_glue())
     $(replay_js())
-    const __canvas = document.getElementById("$(id)");
+    const __prev = document.currentScript && document.currentScript.previousElementSibling;
+    const __canvas = (__prev && __prev.tagName === "CANVAS") ? __prev : document.getElementById("$(id)");
+    if (!__canvas) return;
+    const __faces = $(faces);
     var __draw = function () {
-      $(hidpi_setup)replayCommands($(to_json(r)), __canvas, canvas2d_imports, $(js_specs()));
+      $(hidpi_setup)replayCommands($(stream), __canvas, canvas2d_imports, $(js_specs()));
       __canvas.dataset.wasmmakieDone = "1";   // hosts/tests can await this
     };
-    // fonts must never block drawing (text falls back to the family stack)
-    try { canvas2d_load_fonts($(faces)).then(__draw, __draw); } catch (e) { __draw(); }
+    // draw synchronously once fonts are ready; otherwise await without blocking
+    if (canvas2d_fonts_ready(__faces)) { __draw(); }
+    else { try { canvas2d_load_fonts(__faces).then(__draw, __draw); } catch (e) { __draw(); } }
     })();
     </script>
     </div>
@@ -69,7 +106,7 @@ function html_snippet(
 end
 
 """
-    wasm_html_snippet(wasm_bytes, export_name; width, height, id, fonts) -> String
+    wasm_html_snippet(wasm_bytes, export_name; width, height, id, fonts, hidpi) -> String
 
 The same self-contained fragment around a HOST-COMPILED wasm module: the
 canvas, glue, fonts, the module (base64), instantiation against the
@@ -84,23 +121,30 @@ function wasm_html_snippet(
     height::Integer,
     id::AbstractString = _next_embed_id(),
     fonts::Bool = true,
+    hidpi::Bool = false,
 )
     b64 = _base64encode(wasm_bytes)
     faces = fonts ? font_faces_json() : "[]"
+    w = Int(width)
+    h = Int(height)
+    hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h));\n      " : ""
     return """
     <div class="wasmmakie-figure">
-    <canvas id="$(id)" width="$(Int(width))" height="$(Int(height))"></canvas>
+    <canvas id="$(id)" width="$(w)" height="$(h)"></canvas>
     <script>
     (function () {
     $(js_glue())
-    const __canvas = document.getElementById("$(id)");
+    const __prev = document.currentScript && document.currentScript.previousElementSibling;
+    const __canvas = (__prev && __prev.tagName === "CANVAS") ? __prev : document.getElementById("$(id)");
+    if (!__canvas) return;
     const __bytes = Uint8Array.from(atob("$(b64)"), function (c) { return c.charCodeAt(0); });
-    var __fonts = (function () {
-      try { return canvas2d_load_fonts($(faces)).catch(function () {}); }
+    const __faces = $(faces);
+    var __fonts = canvas2d_fonts_ready(__faces) ? Promise.resolve() : (function () {
+      try { return canvas2d_load_fonts(__faces).catch(function () {}); }
       catch (e) { return Promise.resolve(); }
     })();
     __fonts.then(function () {
-      var __dart = {
+      $(hidpi_setup)var __dart = {
         stackTraceGetCurrent: function () { return new Error().stack || ""; },
         stackTraceToString: function (t) { return String(t); },
         print: function (s) { console.log(s); },
@@ -187,6 +231,7 @@ $(html_snippet(fig; fonts = fonts, hidpi = hidpi))
         h = Int64(round(fig.height))
         faces = fonts ? font_faces_json() : "[]"
         hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h), 2);\n      " : ""
+        stream = _safe_script_json(to_json(r))
         out_path = abspath(String(path))
         mkpath(dirname(out_path))
         mktempdir() do dir
@@ -203,7 +248,7 @@ $(replay_js())
 const __canvas = document.getElementById("c");
 var __draw = function () {
   try {
-    $(hidpi_setup)replayCommands($(to_json(r)), __canvas, canvas2d_imports, $(js_specs()));
+    $(hidpi_setup)replayCommands($(stream), __canvas, canvas2d_imports, $(js_specs()));
     window.__done = true;
   } catch (e) {
     window.__error = String(e && e.stack ? e.stack : e);
@@ -226,11 +271,17 @@ try { canvas2d_load_fonts($(faces)).then(__draw, __draw); } catch (e) { __draw()
 end
 
 "Figures display inline wherever the HTML MIME is honored (notebooks, docs)."
-Base.show(io::IO, ::MIME"text/html", fig::Figure) = print(io, html_snippet(fig))
-Base.show(io::IO, ::MIME"text/html", fap::FigureAxisPlot) = print(
-    io,
-    html_snippet(fap.figure),
-)
+function Base.show(io::IO, ::MIME"text/html", fig::Figure)
+    hooks = lock(_HTML_SHOW_HOOKS_LOCK) do
+        copy(_HTML_SHOW_HOOKS)
+    end
+    for hook in hooks
+        hook(io, fig) === true && return nothing
+    end
+    print(io, html_snippet(fig; hidpi = true))
+    return nothing
+end
+Base.show(io::IO, m::MIME"text/html", fap::FigureAxisPlot) = show(io, m, fap.figure)
 html_snippet(fap::FigureAxisPlot; kwargs...) = html_snippet(fap.figure; kwargs...)
 save(path::AbstractString, fap::FigureAxisPlot; kwargs...) = save(
     path,
