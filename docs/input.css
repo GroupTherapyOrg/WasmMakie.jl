@@ -393,21 +393,44 @@
 
   /* Collapsible View Source disclosure */
   .wm-source {
+    margin-top: 0.85rem;
     border: 1px solid var(--hairline-strong);
     border-radius: var(--stage-radius);
     background: var(--surface);
-    padding: 0.75rem 1rem;
+    padding: 0.7rem 1rem;
+    box-shadow: var(--shadow);
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  .wm-source:hover {
+    border-color: var(--accent-edge);
   }
   .wm-source > summary {
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 1rem;
     font-family: var(--font-mono);
     font-size: 0.8rem;
     font-weight: 500;
     color: var(--text-2);
     user-select: none;
+  }
+  .wm-source > summary > span:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .wm-source > summary > span:first-child::before {
+    content: "\25B8";
+    display: inline-block;
+    font-size: 0.75rem;
+    color: var(--text-3);
+    transition: transform 150ms ease, color 150ms ease;
+  }
+  .wm-source[open] > summary > span:first-child::before {
+    transform: rotate(90deg);
+    color: var(--accent);
   }
   .wm-source > summary:hover {
     color: var(--text);
