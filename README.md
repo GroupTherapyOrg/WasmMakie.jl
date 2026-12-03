@@ -5,24 +5,35 @@
 &nbsp;WasmMakie.jl
 </h1>
 
-<p><strong>CairoMakie's 2D plotting API compiled to WebAssembly (WasmGC) and HTML Canvas2D.</strong></p>
+<p><strong>CairoMakie's 2D and 3D plotting API compiled to WebAssembly (WasmGC) and HTML Canvas2D.</strong></p>
 
 <p>
 <a href="https://github.com/GroupTherapyOrg/WasmMakie.jl/actions/workflows/CI.yml"><img src="https://github.com/GroupTherapyOrg/WasmMakie.jl/actions/workflows/CI.yml/badge.svg" alt="CI"></a>
 <a href="https://grouptherapyorg.github.io/WasmMakie.jl/"><img src="https://img.shields.io/badge/docs-live-blue.svg" alt="Docs"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT"></a>
+<a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT"></a>
 </p>
 
 </div>
 
-**WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D drop-in parity to the browser. Tick finding, layout solving, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl) v0.7. No Julia server, no precomputed screenshots, and zero web-framework lock-in.
+**WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D (`Axis`) and 3D (`Axis3`) drop-in parity to the browser. Tick finding, layout solving, 3D camera projection and z-buffered software rasterization, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl). No Julia server, no Three.js, no precomputed screenshots, and zero web-framework lock-in.
 
-- **Live docs and gallery:** [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
-- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.7, and `Base64` (100% host-agnostic).
+- **Live docs and interactive 2D & 3D gallery:** [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
+- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.7.1+, and `Base64` (100% host-agnostic, plus an optional zero-config `Therapy.jl` package extension).
+
+## Example gallery
+
+Every image below is rendered directly by `WasmMakie.save(path, fig; hidpi = true)` on HTML Canvas2D with bundled fonts.
+
+| | |
+| :---: | :---: |
+| <img src="docs/assets/examples/surface3d_wave.png" alt="3D Wave Surface and Wireframe" width="440"><br><strong>3D `Axis3` Surface + Wireframe + Colorbar</strong> | <img src="docs/assets/examples/volcano_2d_3d.png" alt="2D Contours and 3D Terrain Surface" width="440"><br><strong>Combined 2D `contourf!` + 3D `Axis3` Surface</strong> |
+| <img src="docs/assets/examples/dashboard.png" alt="Multi-panel Dashboard" width="440"><br><strong>Multi-panel Dashboard</strong> | <img src="docs/assets/examples/lines_bands_legend.png" alt="Lines, Bands & Legend" width="440"><br><strong>Lines, Bands & Legend</strong> |
+| <img src="docs/assets/examples/heatmap_colorbar.png" alt="Heatmap + Colorbar" width="440"><br><strong>Heatmap + Colorbar</strong> | <img src="docs/assets/examples/contourf_density.png" alt="Contourf, Density & Distributions" width="440"><br><strong>Contourf, Density & Distributions</strong> |
+| <img src="docs/assets/examples/bars_stairs_errors.png" alt="Barplot, Stairs & Errorbars" width="440"><br><strong>Barplot, Stairs & Errorbars</strong> | <img src="docs/assets/examples/dark_theme_scales.png" alt="Dark Theme & Log Scales" width="440"><br><strong>Dark Theme & Log Scales</strong> |
 
 ## Drop-in swap from CairoMakie
 
-Swap one import line. The exact same `Figure`, `Axis`, plot recipes, colormaps, legends, and layouts render identically through `WasmMakie` and compile cleanly to WasmGC Canvas2D.
+Swap one import line. The exact same `Figure`, `Axis`, `Axis3`, plot recipes, colormaps, legends, and layouts render identically through `WasmMakie` and compile cleanly to WasmGC Canvas2D.
 
 <table>
 <tr>
@@ -34,9 +45,9 @@ Swap one import line. The exact same `Figure`, `Axis`, plot recipes, colormaps, 
 
 ```julia
 using CairoMakie:
-    Figure, Axis, Label, Colorbar,
-    lines!, scatter!, barplot!,
-    heatmap!, band!, hlines!,
+    Figure, Axis, Axis3, Label, Colorbar,
+    lines!, scatter!, barplot!, heatmap!,
+    band!, hlines!, surface!, wireframe!,
     axislegend, Cycled
 ```
 
@@ -45,9 +56,9 @@ using CairoMakie:
 
 ```julia
 using WasmMakie:
-    Figure, Axis, Label, Colorbar,
-    lines!, scatter!, barplot!,
-    heatmap!, band!, hlines!,
+    Figure, Axis, Axis3, Label, Colorbar,
+    lines!, scatter!, barplot!, heatmap!,
+    band!, hlines!, surface!, wireframe!,
     axislegend, Cycled
 ```
 
@@ -86,16 +97,6 @@ lines!(ax4, t, y; linewidth = 2.2, color = Cycled(1))
 hlines!(ax4, [0.0]; color = (:gray, 0.7), linestyle = :dot)
 ```
 
-## Example gallery
-
-Every image below is rendered directly by `WasmMakie.html_snippet(fig; hidpi = true)` on HTML Canvas2D with bundled fonts.
-
-| | |
-| :---: | :---: |
-| <img src="docs/assets/examples/dashboard.png" alt="Multi-panel Dashboard" width="440"><br><strong>Multi-panel Dashboard</strong> | <img src="docs/assets/examples/lines_bands_legend.png" alt="Lines, Bands & Legend" width="440"><br><strong>Lines, Bands & Legend</strong> |
-| <img src="docs/assets/examples/heatmap_colorbar.png" alt="Heatmap + Colorbar" width="440"><br><strong>Heatmap + Colorbar</strong> | <img src="docs/assets/examples/contourf_density.png" alt="Contourf, Density & Distributions" width="440"><br><strong>Contourf, Density & Distributions</strong> |
-| <img src="docs/assets/examples/bars_stairs_errors.png" alt="Barplot, Stairs & Errorbars" width="440"><br><strong>Barplot, Stairs & Errorbars</strong> | <img src="docs/assets/examples/dark_theme_scales.png" alt="Dark Theme & Log Scales" width="440"><br><strong>Dark Theme & Log Scales</strong> |
-
 ## Quickstart
 
 ### Installation
@@ -105,36 +106,42 @@ using Pkg
 Pkg.add("WasmMakie")
 ```
 
-Requires Julia 1.12 or 1.13. Depends only on `WasmTarget` v0.7 and `Base64`.
+Requires Julia 1.12 or 1.13. Depends only on `WasmTarget` (v0.7.1+) and `Base64`.
 
-### 1. Build-time HTML replay (zero Wasm)
+### 1. Build-time HTML replay (2D & 3D, zero Wasm)
 
-For static docs, notebooks, and reports, `html_snippet(fig)` records the Canvas2D command stream and bundles the lightweight replayer and fonts into a single self-contained HTML fragment with no external requests.
+For static docs, notebooks, and reports, `html_snippet(fig; hidpi = true)` records the Canvas2D command stream and bundles the lightweight replayer and fonts into a single self-contained HTML fragment with no external requests:
 
 ```julia
 using WasmMakie
 
-fig = Figure(size = (640, 420))
-ax = Axis(fig[1, 1]; title = "Damped Sine", xlabel = "t", ylabel = "y")
-xs = collect(0.0:0.05:10.0)
-lines!(ax, xs, exp.(-0.2 .* xs) .* sin.(2.0 .* xs); linewidth = 2.2)
+fig = Figure(size = (640, 440))
+ax = Axis3(fig[1, 1]; title = "3D Wave Surface", xlabel = "x", ylabel = "y", zlabel = "sinc(r)")
+xs = collect(range(-6.0, 6.0; length = 33))
+ys = collect(range(-6.0, 6.0; length = 33))
+zs = [let r = sqrt(x^2 + y^2); r == 0.0 ? 1.0 : sin(r) / r end for x in xs, y in ys]
 
-# Save a standalone HTML page (or display `fig` directly via MIME"text/html")
-save("plot.html", fig)
+sf = surface!(ax, xs, ys, zs; colormap = :viridis)
+wireframe!(ax, xs, ys, zs; color = (:black, 0.2), linewidth = 0.55)
+Colorbar(fig[1, 2], sf; label = "Amplitude")
 
-# Or embed the self-contained fragment directly
+# Save standalone HTML, recorded JSON command stream, or Chromium-rendered PNG
+save("wave3d.html", fig; hidpi = true)
+save("wave3d.png", fig; hidpi = true)
+
+# Or embed the self-contained HTML fragment directly
 snippet = html_snippet(fig; hidpi = true)
 ```
 
 ### 2. Live WasmGC module in the browser
 
-For interactive client-side recomputation, compile a Julia plotting kernel directly to WasmGC with `compile_figure` and embed it with `wasm_html_snippet`. All 72 Canvas2D host ops lower to native `ccall((:op, "canvas2d"), ...)` imports and `wasm:js-string` builtins via `WasmTarget.jl` v0.7.
+For interactive client-side recomputation, compile a Julia plotting kernel directly to WasmGC with `compile_figure` and embed it with `wasm_html_snippet`. All 72 Canvas2D host ops lower to native `ccall((:op, "canvas2d"), ...)` imports and `wasm:js-string` builtins via `WasmTarget.jl`:
 
 ```julia
 using WasmMakie
 
 function draw_wave()
-    fig = Figure(size = (640, 420))
+    fig = Figure(size = (640.0, 420.0))
     ax = Axis(fig[1, 1]; title = "Live WasmGC Plot", xlabel = "x", ylabel = "sin(x)")
     xs = collect(range(0.0, 2pi; length = 120))
     lines!(ax, xs, sin.(xs); color = :steelblue, linewidth = 2.5)
@@ -149,18 +156,64 @@ html = "<!doctype html><html><body>" *
 write("live_plot.html", html)
 ```
 
-## Supported 2D API
+### 3. Direct integration with Therapy.jl (zero-config)
+
+When `Therapy` and `WasmMakie` are loaded together in the same Julia session, the built-in `WasmMakieTherapyExt` package extension activates automatically (with zero hard dependency on `Therapy` for standalone users):
+
+- **Auto-registers Canvas2D provider:** `Therapy.register_canvas_provider!` is wired automatically for all 72 `canvas2d` WasmGC imports and `OffscreenCanvas` double-buffered presentation — no manual registration boilerplate in `app.jl`.
+- **Direct VNode rendering:** Drop any `WasmMakie.Figure` or non-mutating `FigureAxisPlot` directly into Therapy components (`Div(:class => "card", fig)`). Figures render at responsive HiDPI with automatic font deduplication across each page render pass and full SPA client-router support.
+- **Namespace tip:** Both `Therapy` and `WasmMakie` export `Figure`, `Label`, and `Legend`, so use `import WasmMakie as WM` alongside `using Therapy`.
+
+```julia
+using Therapy
+import WasmMakie as WM
+using WasmMakie: lines!
+
+# Static / SSR Therapy component — drop `fig` directly into VNodes:
+function ChartCard()
+    fig = WM.Figure(size = (640, 360))
+    ax = WM.Axis(fig[1, 1]; title = "Direct Therapy Figure", xlabel = "x", ylabel = "y")
+    xs = collect(range(0.0, 2pi; length = 120))
+    lines!(ax, xs, sin.(xs); linewidth = 2.2)
+    return Div(:class => "rounded-xl border p-4", fig)
+end
+
+# Interactive client-side @island — compiles pure Julia to WasmGC:
+@island hydrate = :visible function WaveIsland()
+    freq, set_freq = create_signal(Int64(3))
+
+    create_effect(() -> begin
+        f = Float64(freq())
+        fig = WM.Figure(size = (640.0, 360.0))
+        ax = WM.Axis(fig[1, 1]; title = "Reactive WasmGC Island", xlabel = "x", ylabel = "y")
+        xs = collect(range(0.0, 6.283185307179586; length = 120))
+        ys = Float64[sin(f * x) for x in xs]
+        lines!(ax, xs, ys; linewidth = 2.2)
+        WM.render!(fig, WM.WasmCtx())
+    end)
+
+    return Div(
+        Canvas(:width => 640, :height => 360, :style => "display:block;width:100%;height:auto;"),
+        Button(:on_click => () -> set_freq(max(Int64(1), freq() - Int64(1))), "-"),
+        Span(freq),
+        Button(:on_click => () -> set_freq(min(Int64(8), freq() + Int64(1))), "+"),
+    )
+end
+```
+
+## Supported API (2D & 3D)
 
 | Category | Highlights |
 | :--- | :--- |
-| **Layout & Blocks** | `Figure` (`size`, `resolution`, `backgroundcolor`, `figure_padding`, `fontsize`, `fonts`), `Axis`, nested `GridLayout` (`fig[r, c] = GridLayout()`), `Colorbar`, `Legend` (`LineElement`, `MarkerElement`, `PolyElement`), `axislegend`, `Label` (including `fig[0, :]`), `Box`, `colsize!`, `rowsize!`, `colgap!`, `rowgap!`, `resize_to_layout!` |
-| **Axes & Scales** | `identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`, `DataAspect`, `AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, `limits!`, `xlims!`, `ylims!`, `hidedecorations!`, `hidespines!` |
+| **Layout & Blocks** | `Figure` (`size`, `resolution`, `backgroundcolor`, `figure_padding`, `fontsize`, `fonts`), `Axis`, `Axis3`, nested `GridLayout` (`fig[r, c] = GridLayout()`), `Colorbar`, `Legend` (`LineElement`, `MarkerElement`, `PolyElement`), `axislegend`, `Label` (including `fig[0, :]`), `Box`, `colsize!`, `rowsize!`, `colgap!`, `rowgap!`, `resize_to_layout!` |
+| **3D `Axis3` & Recipes** | Makie v0.24 `Axis3` camera (`azimuth`, `elevation`, `perspectiveness`, `aspect`, `viewmode`, `protrusions`, view-dependent back panels/grids/spines/ticks/labels), pure-Julia z-buffered triangle rasterizer with Blinn-Phong shading, backend-agnostic `Camera3D`/`MeshBuffer3D`/`LineBuffer3D`/`ScatterBuffer3D` IR, `surface!`, `wireframe!`, 3D `lines!`, 3D `scatter!`, 3D `mesh!`, `zlims!`, `limits!`, and `Colorbar` integration |
+| **2D Axes & Scales** | `identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`, `DataAspect`, `AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, `limits!`, `xlims!`, `ylims!`, `hidedecorations!`, `hidespines!` |
 | **Colors, Colormaps & Themes** | Exact `wong_colors()`, `Cycled`, hex (`#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`) and CSS named colors, `(color, alpha)`, 25 built-in colormaps (`:viridis`, `:plasma`, `:inferno`, `:magma`, `:cividis`, `:turbo`, `:RdBu`, `:coolwarm`, etc.) with `Reverse` and alpha, `Theme`, `set_theme!`, `with_theme`, `theme_minimal`, `theme_dark`, `theme_black`, `theme_light`, `theme_ggplot2`, `theme_latexfonts` |
 | **2D Primitives & Recipes** | `lines!`, `scatter!`, `scatterlines!`, `barplot!` (grouped `dodge`, `stack`, horizontal `direction = :x`), `heatmap!`, `image!`, `poly!`, `mesh!`, `contour!`, `contourf!`, `band!` (`NaN`-splitting), `stairs!`, `stem!`, `hist!` (`:none`/`:pdf`/`:density`/`:probability` + edge vectors), `density!`, `boxplot!`, `violin!`, `crossbar!`, `waterfall!`, `pie!`, `series!`, `errorbars!`, `rangebars!`, `hlines!`, `vlines!`, `hspan!`, `vspan!`, `ablines!`, `linesegments!`, `text!`, `arrows!`/`arrows2d!`, `bracket!`, `spy!`, `ecdfplot!`, all 16 markers + `Char` markers, custom dash patterns, and non-mutating `FigureAxisPlot`/`AxisPlot` constructors |
-| **Embedding Contract** | `html_snippet`, `wasm_html_snippet`, `compile_figure`, `save`, `import_specs`, `js_glue` (including `OffscreenCanvas` front/back-buffer `canvas2d_frame_presenter`), `js_specs`, `replay_js`, `font_faces_json` |
+| **Embedding & Host Contract** | `html_snippet`, `wasm_html_snippet`, `compile_figure`, `save` (`.html`, `.json`, `.png`), `import_specs`, `js_glue` (including `OffscreenCanvas` front/back-buffer `canvas2d_frame_presenter` and responsive `canvas2d_setup_hidpi`), `js_specs`, `replay_js`, `font_faces_json`, plus zero-config `WasmMakieTherapyExt` for `Therapy.jl` |
 
 ## Documentation & License
 
-- Full documentation and interactive examples: [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
+- Full documentation and interactive 2D & 3D examples: [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
 - Vendored pure-Julia algorithms and attribution: [VENDORED.md](VENDORED.md)
-- License: MIT. See [LICENSE](LICENSE).
+- License: MIT. See [LICENSE.md](LICENSE.md).

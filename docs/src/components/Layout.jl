@@ -44,7 +44,7 @@ function Layout(content)
                     :class => "flex items-center gap-1 sm:gap-2",
                     Nav(
                         Symbol("aria-label") => "Main navigation",
-                        :class => "hidden md:flex items-center gap-1 mr-1",
+                        :class => "hidden md:flex items-center gap-1",
                         [
                             NavLink(
                                 docs_href(path),
@@ -56,12 +56,21 @@ function Layout(content)
                             for (path, label) in _WM_NAV_ITEMS
                         ]...,
                     ),
+                    Span(
+                        Symbol("aria-hidden") => "true",
+                        :class => "hidden lg:inline-block wm-nav-divider",
+                    ),
                     A(
                         :href => "https://docs.makie.org/",
                         :target => "_blank",
                         :rel => "noopener noreferrer",
-                        :class => "hidden lg:inline-flex wm-nav-link text-[var(--text-3)]",
-                        "Makie Docs ↗",
+                        :class => "hidden lg:inline-flex wm-nav-ext-pill mr-1",
+                        Span("Makie Docs"),
+                        Span(
+                            :class => "wm-nav-ext-arrow",
+                            Symbol("aria-hidden") => "true",
+                            "↗",
+                        ),
                     ),
                     A(
                         :href => "https://github.com/GroupTherapyOrg/WasmMakie.jl",
@@ -93,13 +102,18 @@ function Layout(content)
                                 )
                                 for (path, label) in _WM_NAV_ITEMS
                             ]...,
+                            Div(:class => "my-1 border-t border-[var(--hairline)]"),
                             A(
                                 :href => "https://docs.makie.org/",
                                 :target => "_blank",
                                 :rel => "noopener noreferrer",
-                                :class =>
-                                    "wm-nav-link w-full justify-start text-[var(--text-3)]",
-                                "Makie Docs ↗",
+                                :class => "wm-nav-ext-pill w-full justify-between",
+                                Span("Makie Docs"),
+                                Span(
+                                    :class => "wm-nav-ext-arrow",
+                                    Symbol("aria-hidden") => "true",
+                                    "↗",
+                                ),
                             ),
                         ),
                     ),
@@ -169,7 +183,82 @@ function Layout(content)
             ),
         ),
         RawHtml(
-            """<script>(function(){document.addEventListener('click',function(e){var menu=document.querySelector('[data-mobile-nav]');if(menu&&menu.open&&(!menu.contains(e.target)||e.target.closest('[data-mobile-nav] a')))menu.removeAttribute('open');});document.addEventListener('keydown',function(e){var menu=document.querySelector('[data-mobile-nav]');if(e.key==='Escape'&&menu&&menu.open){menu.removeAttribute('open');var s=menu.querySelector('summary');if(s)s.focus();}});})();</script>""",
+            """<script>(function(){
+document.addEventListener('click',function(e){
+  var menu=document.querySelector('[data-mobile-nav]');
+  if(menu&&menu.open&&(!menu.contains(e.target)||e.target.closest('[data-mobile-nav] a')))menu.removeAttribute('open');
+  var fbtn=e.target.closest('#wm-gallery-filters [data-filter-cat]');
+  if(fbtn){
+    var bar=document.getElementById('wm-gallery-filters');
+    var cat=fbtn.getAttribute('data-filter-cat');
+    if(bar){bar.querySelectorAll('[data-filter-cat]').forEach(function(b){b.setAttribute('data-active',b===fbtn?'true':'false');});}
+    document.querySelectorAll('[data-gallery-section]').forEach(function(sec){
+      var sc=sec.getAttribute('data-gallery-section');
+      if(cat==='all'){sec.style.display='';return;}
+      if(sc==='grid'){sec.style.display=(cat==='starters')?'none':'';}
+      else{sec.style.display=(sc===cat)?'':'none';}
+    });
+    var grid=document.getElementById('wm-recipe-grid');
+    if(grid){
+      grid.querySelectorAll('[data-gallery-card]').forEach(function(card){
+        var cc=card.getAttribute('data-gallery-cat');
+        card.style.display=(cat==='all'||cc===cat)?'':'none';
+      });
+    }
+  }
+});
+document.addEventListener('keydown',function(e){var menu=document.querySelector('[data-mobile-nav]');if(e.key==='Escape'&&menu&&menu.open){menu.removeAttribute('open');var s=menu.querySelector('summary');if(s)s.focus();}});
+function bindOrbit3D(){
+  document.querySelectorAll('[data-orbit3d]').forEach(function(root){
+    if(root.dataset.orbitBound==='1')return;
+    var canvas=root.querySelector('canvas');
+    var azEl=root.querySelector('[data-orbit-az]');
+    var elEl=root.querySelector('[data-orbit-el]');
+    var zmEl=root.querySelector('[data-orbit-zoom]');
+    if(!canvas||!azEl||!elEl)return;
+    root.dataset.orbitBound='1';
+    var drag=null;
+    canvas.addEventListener('pointerdown',function(e){
+      if(e.button!==0&&e.pointerType==='mouse')return;
+      if(canvas.setPointerCapture)try{canvas.setPointerCapture(e.pointerId);}catch(_){}
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,az:Number(azEl.value)||0,el:Number(elEl.value)||22};
+    });
+    canvas.addEventListener('pointermove',function(e){
+      if(!drag||e.pointerId!==drag.id)return;
+      var dx=e.clientX-drag.x;
+      var dy=e.clientY-drag.y;
+      var naz=Math.round((drag.az-dx*0.65)%360);
+      if(naz<0)naz+=360;
+      var nel=Math.max(-80,Math.min(80,Math.round(drag.el+dy*0.55)));
+      if(String(naz)!==azEl.value){azEl.value=String(naz);azEl.dispatchEvent(new Event('input',{bubbles:true}));}
+      if(String(nel)!==elEl.value){elEl.value=String(nel);elEl.dispatchEvent(new Event('input',{bubbles:true}));}
+    });
+    function endDrag(e){if(drag&&e.pointerId===drag.id){drag=null;}}
+    canvas.addEventListener('pointerup',endDrag);
+    canvas.addEventListener('pointercancel',endDrag);
+    if(zmEl){
+      canvas.addEventListener('wheel',function(e){
+        e.preventDefault();
+        var cur=Number(zmEl.value)||100;
+        var next=Math.max(60,Math.min(160,Math.round(cur+(e.deltaY>0?-8:8))));
+        if(String(next)!==zmEl.value){zmEl.value=String(next);zmEl.dispatchEvent(new Event('input',{bubbles:true}));}
+      },{passive:false});
+    }
+    var resetBtn=root.querySelector('[data-orbit-reset]');
+    if(resetBtn){
+      resetBtn.addEventListener('click',function(){
+        [azEl,elEl,zmEl].forEach(function(inp){
+          if(!inp)return;
+          var def=inp.getAttribute('data-default');
+          if(def!==null){inp.value=def;inp.dispatchEvent(new Event('input',{bubbles:true}));}
+        });
+      });
+    }
+  });
+}
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',bindOrbit3D);}else{bindOrbit3D();}
+new MutationObserver(bindOrbit3D).observe(document.documentElement,{childList:true,subtree:true});
+})();</script>""",
         ),
     )
 end

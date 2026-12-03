@@ -180,8 +180,8 @@
     width: 100%;
   }
   .wasmmakie-figure canvas {
-    width: 100%;
-    height: auto;
+    width: 100% !important;
+    height: auto !important;
     display: block;
   }
 }
@@ -213,6 +213,88 @@
   .wm-nav-link-active {
     color: var(--accent);
     background: var(--accent-soft);
+  }
+
+  /* Subtle vertical separator & distinct external-docs pill in navbar */
+  .wm-nav-divider {
+    width: 1px;
+    height: 1.25rem;
+    background: var(--hairline-strong);
+    margin: 0 0.35rem;
+    flex-shrink: 0;
+  }
+  .wm-nav-ext-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    padding: 0.34rem 0.72rem;
+    border-radius: 9999px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-edge);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+  .wm-nav-ext-pill:hover {
+    background: var(--pill-bg);
+    border-color: var(--accent);
+    color: var(--accent-hover);
+  }
+  .wm-nav-ext-arrow {
+    display: inline-block;
+    font-size: 0.78em;
+    line-height: 1;
+    transition: transform 150ms ease;
+  }
+  .wm-nav-ext-pill:hover .wm-nav-ext-arrow {
+    transform: translate(1.5px, -1.5px);
+  }
+
+  /* BeautifulMakie-style category filter pills */
+  .wm-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 2.05rem;
+    padding: 0 0.85rem;
+    border-radius: 9999px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text-2);
+    background: var(--pill-bg);
+    border: 1px solid var(--pill-edge);
+    box-shadow: var(--pill-shadow);
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    white-space: nowrap;
+  }
+  .wm-filter-pill:hover {
+    background: var(--pill-hover);
+    color: var(--text);
+    border-color: var(--hairline-strong);
+  }
+  .wm-filter-pill[data-active="true"] {
+    background: var(--pill-on-bg);
+    color: var(--pill-on-text);
+    border-color: transparent;
+  }
+
+  /* Interactive 3D drag-to-orbit canvas & compact range inputs */
+  .wm-orbit-canvas {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .wm-orbit-canvas:active {
+    cursor: grabbing;
+  }
+  .wm-range {
+    accent-color: var(--accent);
+    height: 0.32rem;
+    cursor: pointer;
   }
 
   .wm-icon-btn {

@@ -1,4 +1,4 @@
-# routes/stack/index.jl: Pairing WasmMakie.jl with WasmTarget v0.7, Therapy v0.4, and Snapshot.jl.
+# routes/stack/index.jl: Pairing WasmMakie.jl with WasmTarget.jl, Therapy.jl, and Snapshot.jl.
 
 () -> begin
     c(s) = Code(:class => "wm-code", s)
@@ -7,8 +7,8 @@
         String,
         String,
     }[
-        ("wasmtarget", "With WasmTarget.jl v0.7"),
-        ("therapy", "With Therapy.jl v0.4"),
+        ("wasmtarget", "With WasmTarget.jl"),
+        ("therapy", "With Therapy.jl"),
         ("snapshot", "With Snapshot.jl"),
         ("contract", "Embedding Contract"),
         ("canvasmakie", "CanvasMakie (Server Twin)"),
@@ -88,13 +88,21 @@ redraw(42);"""
 import WasmMakie as WM
 using WasmMakie: band!, lines!
 
-# Register once in docs/app.jl (or your Therapy app entrypoint)
-Therapy.register_canvas_provider!(
-    name = "WasmMakie",
-    import_specs = WM.import_specs,
-    js_glue = WM.js_glue,
-)
+# Zero-config setup: loading Therapy + WasmMakie automatically registers
+# WasmMakie as Therapy's Canvas2D provider (via WasmMakieTherapyExt).
+# Tip: use `import WasmMakie as WM` so `Figure`, `Label`, and `Legend`
+# never collide with Therapy's HTML elements of the same name.
 
+# 1. Static / SSR routes — drop any WasmMakie Figure directly into VNodes:
+function StaticChartCard()
+    fig = WM.Figure(size = (640, 360))
+    ax = WM.Axis(fig[1, 1]; title = "Direct SSR Figure", xlabel = "x", ylabel = "y")
+    xs = collect(range(0.0, 2pi; length = 120))
+    lines!(ax, xs, sin.(xs); linewidth = 2.2)
+    return Div(:class => "rounded-xl border p-4", fig)
+end
+
+# 2. Interactive client-side @island — compiles pure Julia to WasmGC:
 @island hydrate = :visible function DampedWavePlot()
     freq, set_freq = create_signal(Int64(3))
 
@@ -132,7 +140,7 @@ Therapy.register_canvas_provider!(
     )
 
     return Div(
-        Canvas(:width => 640, :height => 340),
+        Canvas(:width => 640, :height => 340, :style => "display:block;width:100%;height:auto;"),
         Button(:on_click => () -> set_freq(max(Int64(1), freq() - Int64(1))), "-"),
         Span(freq),
         Button(:on_click => () -> set_freq(min(Int64(8), freq() + Int64(1))), "+"),
@@ -158,10 +166,10 @@ end"""
             H1(:class => "wm-display text-3xl sm:text-4xl", "The GroupTherapy Stack"),
             P(
                 :class => "wm-lede",
-                "WasmMakie.jl is host-agnostic. It compiles cleanly on top of WasmTarget.jl v0.7 and integrates directly with Therapy.jl v0.4, Snapshot.jl, or any custom web page.",
+                "WasmMakie.jl is host-agnostic. It compiles cleanly on top of WasmTarget.jl and integrates directly with Therapy.jl, Snapshot.jl, or any custom web page.",
             ),
         ),
-        # 1. WasmTarget.jl v0.7.0
+        # 1. WasmTarget.jl
         Section(
             :class => "space-y-4",
             Div(
@@ -169,7 +177,7 @@ end"""
                 H2(
                     :id => "wasmtarget",
                     :class => "wm-h2 flex-1",
-                    "With WasmTarget.jl v0.7.0",
+                    "With WasmTarget.jl",
                 ),
                 A(
                     :href => "https://grouptherapyorg.github.io/WasmTarget.jl/",
@@ -183,7 +191,7 @@ end"""
                 :class => "wm-prose",
                 "WasmMakie compiles plotting functions directly to standalone WasmGC binaries through ",
                 c("WasmTarget.jl"),
-                " v0.7.0. All 72 Canvas2D operations lower to native ",
+                ". All 72 Canvas2D operations lower to native ",
                 c("\"canvas2d\""),
                 " host imports and standard ",
                 c("wasm:js-string"),
@@ -211,7 +219,7 @@ end"""
                         :class => "text-[var(--text)]",
                         "Compact passive array.new_data LUTs: ",
                     ),
-                    "WasmTarget v0.7.0 emits constant arrays via passive data segments (",
+                    "WasmTarget emits constant arrays via passive data segments (",
                     c("array.new_data"),
                     "), keeping all 25 colormap LUTs and bundled font metrics compact inside the compiled module.",
                 ),
@@ -244,12 +252,12 @@ end"""
                 lang = "javascript",
             ),
         ),
-        # 2. Therapy.jl v0.4.0
+        # 2. Therapy.jl
         Section(
             :class => "space-y-4",
             Div(
                 :class => "flex flex-wrap items-center justify-between gap-2",
-                H2(:id => "therapy", :class => "wm-h2 flex-1", "With Therapy.jl v0.4.0"),
+                H2(:id => "therapy", :class => "wm-h2 flex-1", "With Therapy.jl"),
                 A(
                     :href => "https://grouptherapyorg.github.io/Therapy.jl/",
                     :target => "_blank",
@@ -260,15 +268,23 @@ end"""
             ),
             P(
                 :class => "wm-prose",
-                "Register WasmMakie once as Therapy's canvas provider, then write reactive ",
+                "Loading ",
+                c("Therapy"),
+                " and ",
+                c("WasmMakie"),
+                " together activates the built-in ",
+                c("WasmMakieTherapyExt"),
+                " package extension automatically — registering WasmMakie as Therapy's Canvas2D provider with zero boilerplate and letting you drop any ",
+                c("WasmMakie.Figure"),
+                " directly into VNode trees (responsive HiDPI with automatic font deduplication). For interactive client-side plots, write reactive ",
                 c("@island"),
                 " components driven by ",
                 c("create_signal"),
                 " and ",
                 c("create_effect"),
-                ". Therapy v0.4.0 emits each island as a streaming external ",
+                " — Therapy emits each island as a streaming external ",
                 c(".wasm"),
-                " asset (cached independently by browsers) and supports lazy viewport hydration via ",
+                " asset and supports lazy viewport hydration via ",
                 c("hydrate = :visible"),
                 ".",
             ),

@@ -10,7 +10,8 @@
         ("install", "Install"),
         ("cairo-drop-in", "Drop-in from CairoMakie"),
         ("static-and-wasm", "Static HTML vs WasmGC"),
-        ("parity-surface", "CairoMakie 2D Parity"),
+        ("axis3-3d", "3D Axis3 Engine"),
+        ("parity-surface", "CairoMakie 2D & 3D Parity"),
         ("concrete-types", "Concrete-Type Tips"),
         ("out-of-scope", "Out of Scope"),
     ]
@@ -31,6 +32,20 @@ save("plot.html", fig)
 
 # Or generate an embeddable HTML fragment (set fonts = false after the first plot on a page)
 snippet = html_snippet(fig; hidpi = true)"""
+
+    axis3_code = """using WasmMakie
+
+fig = Figure(size = (640, 460))
+ax = Axis3(fig[1, 1]; title = "Sombrero Wave", xlabel = "x", ylabel = "y", zlabel = "z")
+xs = collect(range(-4.0, 4.0; length = 35))
+ys = collect(range(-4.0, 4.0; length = 35))
+zs = [let r = sqrt(x^2 + y^2); r == 0.0 ? 1.0 : sin(r) / r end for x in xs, y in ys]
+
+sf = surface!(ax, xs, ys, zs; colormap = :viridis)
+wireframe!(ax, xs, ys, zs; color = (:black, 0.22), linewidth = 0.6)
+Colorbar(fig[1, 2], sf; label = "sinc(r)")
+
+save("sombrero3d.html", fig)"""
 
     wasm_code = """using WasmMakie
 
@@ -102,7 +117,7 @@ end"""
             H1(:class => "wm-display text-3xl sm:text-4xl", "Getting Started & Parity"),
             P(
                 :class => "wm-lede",
-                "Install WasmMakie, swap over from CairoMakie, check supported 2D recipes, and keep compiled browser plots concretely typed.",
+                "Install WasmMakie, swap over from CairoMakie for both 2D Axis and 3D Axis3 scenes, check supported recipes, and keep compiled browser plots concretely typed.",
             ),
         ),
         # 1. Install
@@ -111,9 +126,9 @@ end"""
             H2(:id => "install", :class => "wm-h2", "Install"),
             P(
                 :class => "wm-prose",
-                "WasmMakie.jl is registered in Julia's General registry. It requires Julia 1.12 or 1.13 and depends only on ",
+                "WasmMakie.jl is registered in Julia's General registry and depends only on ",
                 c("WasmTarget"),
-                " v0.7 and ",
+                " and ",
                 c("Base64"),
                 ".",
             ),
@@ -133,6 +148,8 @@ end"""
                 c("Figure"),
                 ", ",
                 c("Axis"),
+                ", ",
+                c("Axis3"),
                 ", nested ",
                 c("GridLayout"),
                 ", ",
@@ -145,7 +162,7 @@ end"""
                 c("Label"),
                 ", ",
                 c("Theme"),
-                ", and 2D plot recipes use the same names and keyword arguments.",
+                ", and 2D / 3D plot recipes use the same names, defaults, and keyword arguments.",
             ),
             Div(
                 :class => "wm-note",
@@ -187,19 +204,48 @@ end"""
             ),
             CodeBlock(wasm_code; lang = "julia"),
         ),
-        # 4. CairoMakie 2D Parity
+        # 4. 3D Axis3 Engine
         Section(
             :class => "space-y-4",
-            H2(:id => "parity-surface", :class => "wm-h2", "CairoMakie 2D Parity"),
+            H2(:id => "axis3-3d", :class => "wm-h2", "3D Axis3 Engine"),
             P(
                 :class => "wm-prose",
-                "WasmMakie targets near 1-to-1 visual and API parity with CairoMakie's 2D surface. Every category below runs in pure Julia and compiles to WasmGC Canvas2D:",
+                c("Axis3"),
+                " is a pure-Julia 3D engine compiled directly to WasmGC and HTML Canvas2D with zero external 3D JavaScript libraries. It implements Makie's ",
+                c("azimuth"),
+                ", ",
+                c("elevation"),
+                ", ",
+                c("perspectiveness"),
+                ", ",
+                c("aspect"),
+                ", and ",
+                c("viewmode"),
+                " projection math, with z-buffered Blinn-Phong surface shading, depth-tested vector wireframes, 3D curves, 3D scatter markers, indexed meshes, and full ",
+                c("GridLayout"),
+                " + ",
+                c("Colorbar"),
+                " integration:",
+            ),
+            CodeBlock(axis3_code; lang = "julia"),
+        ),
+        # 5. CairoMakie 2D & 3D Parity
+        Section(
+            :class => "space-y-4",
+            H2(:id => "parity-surface", :class => "wm-h2", "CairoMakie 2D & 3D Parity"),
+            P(
+                :class => "wm-prose",
+                "WasmMakie targets near 1-to-1 visual and API parity with CairoMakie across both 2D ",
+                c("Axis"),
+                " and 3D ",
+                c("Axis3"),
+                " scenes. Every category below runs in pure Julia and compiles to WasmGC Canvas2D:",
             ),
             Div(
                 :class => "wm-table-wrap",
                 Table(
                     :class => "wm-table",
-                    Thead(Tr(Th("Area"), Th("Supported 2D Surface"))),
+                    Thead(Tr(Th("Area"), Th("Supported 2D & 3D Surface"))),
                     Tbody(
                         Tr(
                             Td("Layout & Blocks"),
@@ -207,6 +253,8 @@ end"""
                                 c("Figure"),
                                 ", ",
                                 c("Axis"),
+                                ", ",
+                                c("Axis3"),
                                 ", nested ",
                                 c("GridLayout"),
                                 ", ",
@@ -241,6 +289,43 @@ end"""
                                 c("Auto"),
                                 ", ",
                                 c("resize_to_layout!"),
+                            ),
+                        ),
+                        Tr(
+                            Td("3D Axis3 & Recipes"),
+                            Td(
+                                c("Axis3"),
+                                " (",
+                                c("azimuth"),
+                                ", ",
+                                c("elevation"),
+                                ", ",
+                                c("perspectiveness"),
+                                ", ",
+                                c("aspect"),
+                                ", ",
+                                c("viewmode"),
+                                ", ",
+                                c("protrusions"),
+                                ", ",
+                                c("limits!"),
+                                ", ",
+                                c("zlims!"),
+                                "), ",
+                                c("surface!"),
+                                " (z-buffered Blinn-Phong shading), ",
+                                c("wireframe!"),
+                                " / ",
+                                c("wireframe"),
+                                ", 3D ",
+                                c("lines!"),
+                                ", 3D ",
+                                c("scatter!"),
+                                ", 3D ",
+                                c("mesh!"),
+                                ", linked ",
+                                c("Colorbar"),
+                                ", interactive pointer drag-to-orbit and wheel zoom",
                             ),
                         ),
                         Tr(
@@ -505,16 +590,25 @@ end"""
             H2(:id => "out-of-scope", :class => "wm-h2", "Intentionally Out of Scope"),
             P(
                 :class => "wm-prose",
-                "WasmMakie stays fast and lightweight by focusing tightly on 2D browser Canvas2D rendering. The following Makie features are intentionally outside scope:",
+                "WasmMakie stays fast and lightweight by targeting zero-dependency HTML Canvas2D from pure Julia. While both 2D ",
+                c("Axis"),
+                " and 3D ",
+                c("Axis3"),
+                " scenes are first-class supported, the following Makie features remain outside scope:",
             ),
             Ul(
                 :class => "list-disc pl-6 space-y-2.5 wm-prose",
                 Li(
-                    Strong(:class => "text-[var(--text)]", "3D GLMakie scenes: "),
-                    c("Axis3"),
-                    ", ",
+                    Strong(
+                        :class => "text-[var(--text)]",
+                        "GPU volumetric & custom-shader pipelines: ",
+                    ),
                     c("LScene"),
-                    ", 3D lighting, meshes with camera orbit, and volumetric rendering belong to GPU backends (GLMakie / WGLMakie).",
+                    ", ",
+                    c("volume!"),
+                    ", ",
+                    c("volumeslices!"),
+                    ", ray-marched shaders, and multi-million-triangle scenes belong to GPU backends (GLMakie / WGLMakie).",
                 ),
                 Li(
                     Strong(

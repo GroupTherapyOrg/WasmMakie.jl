@@ -1,0 +1,9 @@
+# score	scene  (WasmMakie Axis3 vs real CairoMakie Axis3)
+0.2539	axis3_lines_lorenz
+0.2513	axis3_multipanel_2d_3d
+0.207	axis3_mesh_octahedron
+0.1823	axis3_surface_sombrero
+0.1823	axis3_wireframe_only
+0.1566	axis3_perspective_alt_camera
+0.1417	axis3_surface_wireframe_colorbar
+0.1108	axis3_scatter_helix

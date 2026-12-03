@@ -105,7 +105,7 @@ function _build_hero_figure(freq_i::Int64, damp_pct::Int64, cmap_i::Int64)
     return fig
 end
 
-@island hydrate = :eager function HeroPlot()
+@island hydrate = :visible function HeroPlot()
     freq, set_freq = create_signal(Int64(3))
     damp_pct, set_damp_pct = create_signal(Int64(25))
     cmap_idx, set_cmap_idx = create_signal(Int64(1))

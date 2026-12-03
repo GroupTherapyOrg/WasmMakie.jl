@@ -183,20 +183,39 @@ $(html_snippet(fig; fonts = fonts, hidpi = hidpi))
         isfile(render_script) || error("WasmMakie.save(.png): render_page.mjs not found")
         r = RecordingCtx(; canvas_w = fig.width, canvas_h = fig.height)
         render!(fig, r)
+        w = Int64(round(fig.width))
+        h = Int64(round(fig.height))
+        faces = fonts ? font_faces_json() : "[]"
+        hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h), 2);\n      " : ""
+        out_path = abspath(String(path))
+        mkpath(dirname(out_path))
         mktempdir() do dir
-            cmd_path = joinpath(dir, "cmds.json")
-            write(cmd_path, to_json(r))
-            glue_path = joinpath(dir, "glue.js")
-            write(glue_path, js_glue())
-            specs_path = joinpath(dir, "specs.json")
-            write(specs_path, js_specs())
-            faces_path = joinpath(dir, "faces.json")
-            write(faces_path, fonts ? font_faces_json() : "[]")
-            w = Int64(round(fig.width))
-            h = Int64(round(fig.height))
-            run(
-                `node $render_script --mode=commands --commands=$cmd_path --glue=$glue_path --specs=$specs_path --faces=$faces_path --width=$w --height=$h --out=$path`,
-            )
+            page_path = joinpath(dir, "render.html")
+            page_html = """<!doctype html>
+<html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#fff;">
+<canvas id="c" width="$(w)" height="$(h)"></canvas>
+<script>
+window.onerror = function (msg) { window.__error = String(msg); };
+(function () {
+$(js_glue())
+$(replay_js())
+const __canvas = document.getElementById("c");
+var __draw = function () {
+  try {
+    $(hidpi_setup)replayCommands($(to_json(r)), __canvas, canvas2d_imports, $(js_specs()));
+    window.__done = true;
+  } catch (e) {
+    window.__error = String(e && e.stack ? e.stack : e);
+  }
+};
+try { canvas2d_load_fonts($(faces)).then(__draw, __draw); } catch (e) { __draw(); }
+})();
+</script>
+</body></html>
+"""
+            write(page_path, page_html)
+            run(`node $render_script $page_path $out_path`)
         end
         return String(path)
     else

@@ -1,4 +1,4 @@
-# routes/gallery/index.jl: Live WasmGC dashboard + full static Canvas2D recipe gallery.
+# routes/gallery/index.jl: BeautifulMakie-inspired interactive 2D & 3D gallery.
 
 () -> begin
     c(s) = Code(:class => "wm-code", s)
@@ -6,123 +6,83 @@
     sections = Tuple{
         String,
         String,
-    }[("live-dashboard", "Live WasmGC Dashboard"), ("recipe-gallery", "2D Recipe Gallery")]
+    }[
+        ("simple-starters", "Simple 5-Line Starters"),
+        ("interactive-3d", "Interactive 3D Axis3"),
+        ("multipanel-layouts", "Multi-Panel 2D + 3D Layouts"),
+        ("recipe-gallery", "Full 2D & 3D Recipe Gallery"),
+    ]
+
+    wave3d_source = """using WasmMakie
+
+fig = Figure(size = (880, 480))
+ax = Axis3(
+    fig[1, 1];
+    title = "Interactive 3D Wave Surface",
+    xlabel = "x",
+    ylabel = "y",
+    zlabel = "sinc(r)",
+    azimuth = 1.275 * pi,
+    elevation = pi / 8,
+    perspectiveness = 0.25,
+)
+
+xs = collect(range(-6.0, 6.0; length = 25))
+ys = collect(range(-6.0, 6.0; length = 25))
+zs = [let r = sqrt(x^2 + y^2); r == 0.0 ? 1.0 : sin(r) / r end for x in xs, y in ys]
+
+sf = surface!(ax, xs, ys, zs; colormap = :viridis)
+wireframe!(ax, xs, ys, zs; color = (:black, 0.22), linewidth = 0.6)
+Colorbar(fig[1, 2], sf; label = "Amplitude")
+
+save("sombrero3d.html", fig)"""
+
+    lorenz3d_source = """using WasmMakie
+
+sigma, rho, beta, dt = 10.0, 28.0, 8.0 / 3.0, 0.0085
+n = 1400
+xs, ys, zs, speed = Float64[], Float64[], Float64[], Float64[]
+x, y, z = 1.0, 1.0, 1.0
+for _ in 1:n
+    push!(xs, x); push!(ys, y); push!(zs, z)
+    dx, dy, dz = sigma * (y - x), x * (rho - z) - y, x * y - beta * z
+    push!(speed, sqrt(dx^2 + dy^2 + dz^2))
+    x += dt * dx; y += dt * dy; z += dt * dz
+end
+
+fig = Figure(size = (880, 480))
+ax = Axis3(fig[1, 1]; title = "Lorenz Strange Attractor", perspectiveness = 0.3)
+ln = lines!(ax, xs, ys, zs; color = speed, colormap = :plasma, linewidth = 1.7)
+scatter!(ax, [xs[1], xs[end]], [ys[1], ys[end]], [zs[1], zs[end]]; color = [speed[1], speed[end]], colormap = :plasma, markersize = 10)
+Colorbar(fig[1, 2], ln; label = "Speed ||v||")
+
+save("lorenz3d.html", fig)"""
+
+    volcano_source = """using WasmMakie
+
+xs = collect(range(-3.0, 3.0; length = 31))
+ys = collect(range(-3.0, 3.0; length = 31))
+zs = [
+    1.8 * exp(-0.45 * ((x - 0.6)^2 + (y - 0.4)^2)) -
+    1.1 * exp(-0.65 * ((x + 1.0)^2 + (y + 0.8)^2)) +
+    0.25 * sin(1.5 * x) * cos(1.5 * y)
+    for x in xs, y in ys
+]
+
+fig = Figure(size = (920, 420))
+ax2 = Axis(fig[1, 1]; title = "2D Topographic Contours", xlabel = "x (km)", ylabel = "y (km)")
+cf = contourf!(ax2, xs, ys, zs; colormap = :viridis, levels = 12)
+contour!(ax2, xs, ys, zs; color = (:black, 0.25), levels = 12, linewidth = 0.7)
+
+ax3 = Axis3(fig[1, 2]; title = "3D Surface Elevation", zlabel = "elevation", perspectiveness = 0.2, protrusions = (54, 26, 30, 30))
+surface!(ax3, xs, ys, zs; colormap = :viridis)
+wireframe!(ax3, xs, ys, zs; color = (:black, 0.16), linewidth = 0.5)
+Colorbar(fig[1, 3], cf; label = "Elevation")
+
+save("topography_2d_3d.html", fig)"""
 
     dashboard_source = """import WasmMakie as WM
 using WasmMakie: band!, barplot!, heatmap!, lines!, scatter!
-
-function _build_dashboard_figure(fi::Int64, npts::Int64, sh::Int64)
-    f = Float64(fi)
-    phase = Float64(sh) * 0.5
-    fig = WM.Figure(size = (960.0, 560.0))
-
-    ax_ln = WM.Axis(
-        fig[1, 1];
-        title = "lines! + band!",
-        subtitle = "freq + n_pts",
-        xlabel = "x",
-        ylabel = "sin(freq * x)",
-    )
-    n_ln = npts * Int64(10)
-    xs_ln = Float64[]
-    ys_ln = Float64[]
-    lo_ln = Float64[]
-    hi_ln = Float64[]
-    i = Int64(1)
-    while i <= n_ln
-        xi = Float64(i) / Float64(n_ln) * 6.283185307179586
-        yi = sin(xi * f)
-        push!(xs_ln, xi)
-        push!(ys_ln, yi)
-        push!(lo_ln, yi - 0.18)
-        push!(hi_ln, yi + 0.18)
-        i = i + Int64(1)
-    end
-    band!(ax_ln, xs_ln, lo_ln, hi_ln; color = (WM.Cycled(1), 0.22))
-    lines!(ax_ln, xs_ln, ys_ln; color = WM.Cycled(1), linewidth = 2.0)
-
-    ax_sc = WM.Axis(
-        fig[1, 2];
-        title = "scatter!",
-        subtitle = "n_pts",
-        xlabel = "x",
-        ylabel = "y",
-    )
-    xs_sc = Float64[]
-    ys_sc = Float64[]
-    seed = UInt64(1)
-    j = Int64(1)
-    while j <= npts
-        seed = seed * UInt64(6364136223846793005) + UInt64(1442695040888963407)
-        fx = Float64(seed >> 32) / Float64(typemax(UInt32))
-        seed = seed * UInt64(6364136223846793005) + UInt64(1442695040888963407)
-        fy = Float64(seed >> 32) / Float64(typemax(UInt32))
-        push!(xs_sc, fx * 10.0)
-        push!(ys_sc, fy * 10.0)
-        j = j + Int64(1)
-    end
-    scatter!(ax_sc, xs_sc, ys_sc; color = WM.Cycled(2), markersize = 8.5)
-
-    ax_bp = WM.Axis(
-        fig[2, 1];
-        title = "barplot!",
-        subtitle = "shift",
-        xlabel = "Category",
-        ylabel = "Value",
-    )
-    base = Float64[3.0, 7.0, 2.0, 5.0, 8.0, 4.0, 6.0]
-    nb = Int64(length(base))
-    xs_bp = Float64[]
-    hs_bp = Float64[]
-    k = Int64(1)
-    while k <= nb
-        push!(xs_bp, Float64(k))
-        idx = (k - Int64(1) + sh) % nb
-        if idx < Int64(0)
-            idx = idx + nb
-        end
-        push!(hs_bp, base[idx + Int64(1)])
-        k = k + Int64(1)
-    end
-    barplot!(ax_bp, xs_bp, hs_bp; color = WM.Cycled(3))
-
-    ax_hm = WM.Axis(
-        fig[2, 2];
-        title = "heatmap!",
-        subtitle = "freq + shift",
-        xlabel = "x",
-        ylabel = "y",
-    )
-    nx = Int64(22)
-    ny = Int64(14)
-    values = Float64[]
-    col = Int64(0)
-    while col < ny
-        rowi = Int64(0)
-        while rowi < nx
-            x = Float64(rowi) / Float64(nx) * 6.283185307179586
-            y = Float64(col) / Float64(ny) * 6.283185307179586
-            push!(values, sin(x * f + phase) * cos(y * f))
-            rowi = rowi + Int64(1)
-        end
-        col = col + Int64(1)
-    end
-    xs_hm = Float64[]
-    e = Int64(0)
-    while e <= nx
-        push!(xs_hm, Float64(e) / Float64(nx) * 10.0)
-        e = e + Int64(1)
-    end
-    ys_hm = Float64[]
-    e = Int64(0)
-    while e <= ny
-        push!(ys_hm, Float64(e) / Float64(ny) * 6.0)
-        e = e + Int64(1)
-    end
-    heatmap!(ax_hm, xs_hm, ys_hm, values, nx, ny; colormap = :viridis)
-
-    return fig
-end
 
 @island hydrate = :visible function LiveDashboard()
     freq, set_freq = create_signal(Int64(3))
@@ -135,62 +95,158 @@ end
             WM.render!(fig, WM.WasmCtx())
         end,
     )
-
-    return Div(
-        Canvas(:width => 960, :height => 560),
-        Button(:on_click => () -> set_freq(max(Int64(1), freq() - Int64(1))), "-"),
-        Span(freq),
-        Button(:on_click => () -> set_freq(min(Int64(8), freq() + Int64(1))), "+"),
-        Button(:on_click => () -> set_n_pts(max(Int64(4), n_pts() - Int64(4))), "-"),
-        Span(n_pts),
-        Button(:on_click => () -> set_n_pts(min(Int64(40), n_pts() + Int64(4))), "+"),
-        Button(:on_click => () -> set_shift(shift() - Int64(1)), "-"),
-        Span(shift),
-        Button(:on_click => () -> set_shift(shift() + Int64(1)), "+"),
-    )
+    ...
 end"""
+
+    filter_pills = [
+        ("all", "All Examples"),
+        ("starters", "Simple Starters"),
+        ("3d", "Interactive 3D"),
+        ("2d", "2D Scientific"),
+        ("multipanel", "Multi-Panel Layouts"),
+        ("colormaps", "Colormaps & Contours"),
+    ]
 
     body = Div(
         :class => "space-y-12",
         Div(
-            :class => "space-y-3",
-            H1(:class => "wm-display text-3xl sm:text-4xl", "Interactive Gallery"),
+            :class => "space-y-4",
+            H1(:class => "wm-display text-3xl sm:text-4xl", "Interactive 2D & 3D Gallery"),
             P(
                 :class => "wm-lede",
-                "Every plot on this page is rendered live on HTML Canvas2D by WasmMakie, with zero pre-rendered PNG screenshots.",
+                "Every figure below renders directly onto HTML Canvas2D with zero PNGs. Start with a 5-line snippet, drag the interactive 3D scenes in WasmGC, or filter the full recipe catalog.",
+            ),
+            # BeautifulMakie-inspired category filter pills
+            Div(
+                :id => "wm-gallery-filters",
+                :class => "flex flex-wrap items-center gap-2 pt-1",
+                Symbol("role") => "tablist",
+                Symbol("aria-label") => "Gallery category filters",
+                [
+                    Button(
+                        :type => "button",
+                        :class => "wm-filter-pill",
+                        Symbol("data-filter-cat") => key,
+                        Symbol("data-active") => (key == "all" ? "true" : "false"),
+                        label,
+                    )
+                    for (key, label) in filter_pills
+                ]...,
             ),
         ),
+        # 1. Simple 5-Line Starters
         Section(
+            Symbol("data-gallery-section") => "starters",
             :class => "space-y-4",
-            H2(:id => "live-dashboard", :class => "wm-h2", "Live WasmGC Dashboard"),
+            H2(:id => "simple-starters", :class => "wm-h2", "Simple 5-Line Starters"),
             P(
                 :class => "wm-prose",
-                "One 2×2 ",
-                c("WasmMakie.Figure"),
-                " compiled to an external ",
-                c(".wasm"),
-                " module with ",
-                c("@island hydrate = :visible"),
-                ". Three signals drive four linked subplots simultaneously, recomputing layout, ticks, and draw calls client-side on every click.",
+                "Minimal copy-and-run examples in both 2D ",
+                c("Axis"),
+                " and 3D ",
+                c("Axis3"),
+                ". Expand any card below to copy the exact Julia snippet.",
             ),
-            LiveDashboard(),
-            Details(
-                :class => "wm-source",
-                Summary(
-                    Span("View Julia source for LiveDashboard"),
-                    Span(:class => "text-xs wm-muted", "LiveDashboard.jl"),
+            StarterExamplesGrid(),
+        ),
+        # 2. Interactive 3D Axis3
+        Section(
+            Symbol("data-gallery-section") => "3d",
+            :class => "space-y-6",
+            Div(
+                :class => "space-y-2",
+                H2(:id => "interactive-3d", :class => "wm-h2", "Interactive 3D Axis3"),
+                P(
+                    :class => "wm-prose",
+                    "Real 3D camera projection, Blinn-Phong lighting, and z-buffered surface rasterization compiled from pure Julia to WasmGC with zero Three.js and zero Julia server. Drag directly on either canvas to orbit or scroll to zoom.",
                 ),
-                CodeBlock(dashboard_source; lang = "julia", scroll = true),
+            ),
+            Div(
+                :class => "space-y-3",
+                Orbit3DWave(),
+                Details(
+                    :class => "wm-source",
+                    Summary(
+                        Span("View Julia source for 3D Wave Surface"),
+                        Span(:class => "text-xs wm-muted", "Axis3 + surface! + wireframe!"),
+                    ),
+                    CodeBlock(wave3d_source; lang = "julia"),
+                ),
+            ),
+            Div(
+                :class => "space-y-3",
+                Orbit3DLorenz(),
+                Details(
+                    :class => "wm-source",
+                    Summary(
+                        Span("View Julia source for Lorenz Strange Attractor"),
+                        Span(:class => "text-xs wm-muted", "Axis3 + lines! + scatter!"),
+                    ),
+                    CodeBlock(lorenz3d_source; lang = "julia"),
+                ),
             ),
         ),
+        # 3. Multi-Panel Layouts (2D + 3D Topography & Live 2x2 Dashboard)
         Section(
+            Symbol("data-gallery-section") => "multipanel",
+            :class => "space-y-6",
+            Div(
+                :class => "space-y-2",
+                H2(
+                    :id => "multipanel-layouts",
+                    :class => "wm-h2",
+                    "Multi-Panel 2D + 3D Layouts",
+                ),
+                P(
+                    :class => "wm-prose",
+                    "Combine 2D ",
+                    c("Axis"),
+                    ", 3D ",
+                    c("Axis3"),
+                    ", and shared ",
+                    c("Colorbar"),
+                    " blocks inside a single Makie ",
+                    c("GridLayout"),
+                    ", or drive four linked panels reactively from WasmGC signals.",
+                ),
+            ),
+            Div(
+                :class => "space-y-3",
+                MultiPanelVolcanoShowcase(),
+                Details(
+                    :class => "wm-source",
+                    Summary(
+                        Span("View Julia source for 2D Contourf + 3D Surface"),
+                        Span(:class => "text-xs wm-muted", "Axis + Axis3 + Colorbar"),
+                    ),
+                    CodeBlock(volcano_source; lang = "julia"),
+                ),
+            ),
+            Div(
+                :class => "space-y-3",
+                LiveDashboard(),
+                Details(
+                    :class => "wm-source",
+                    Summary(
+                        Span("View Julia source for LiveDashboard"),
+                        Span(:class => "text-xs wm-muted", "LiveDashboard.jl"),
+                    ),
+                    CodeBlock(dashboard_source; lang = "julia"),
+                ),
+            ),
+        ),
+        # 4. Full 2D & 3D Recipe Gallery
+        Section(
+            Symbol("data-gallery-section") => "grid",
             :class => "space-y-4",
-            H2(:id => "recipe-gallery", :class => "wm-h2", "2D Recipe Gallery"),
+            H2(:id => "recipe-gallery", :class => "wm-h2", "Full 2D & 3D Recipe Gallery"),
             P(
                 :class => "wm-prose",
-                "All 32 scenes below are generated at build time through ",
+                "All 39 live Canvas2D figures below (7 3D ",
+                c("Axis3"),
+                " scenes and 32 2D recipes) are generated at build time through ",
                 c("html_snippet(fig; hidpi = true)"),
-                " and replayed onto HTML Canvas2D with bundled fonts. For full recipe option reference, see ",
+                " with bundled fonts. For full attribute reference, see ",
                 A(
                     :href => "https://docs.makie.org/",
                     :target => "_blank",
