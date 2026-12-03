@@ -18,7 +18,7 @@
 **WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D (`Axis`) and 3D (`Axis3`) drop-in parity to the browser. Tick finding, layout solving, 3D camera projection and z-buffered software rasterization, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl). No Julia server, no Three.js, no precomputed screenshots, and zero web-framework lock-in.
 
 - **Live docs and interactive 2D & 3D gallery:** [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
-- **Minimal dependencies:** Julia 1.12 or 1.13, `WasmTarget` v0.7.1+, and `Base64` (100% host-agnostic, plus an optional zero-config `Therapy.jl` package extension).
+- **Minimal dependencies:** `WasmTarget.jl` and `Base64` (100% host-agnostic, plus an optional zero-config `Therapy.jl` package extension).
 
 ## Example gallery
 
@@ -106,7 +106,7 @@ using Pkg
 Pkg.add("WasmMakie")
 ```
 
-Requires Julia 1.12 or 1.13. Depends only on `WasmTarget` (v0.7.1+) and `Base64`.
+Depends only on `WasmTarget.jl` and `Base64`.
 
 ### 1. Build-time HTML replay (2D & 3D, zero Wasm)
 
@@ -206,7 +206,7 @@ end
 | Category | Highlights |
 | :--- | :--- |
 | **Layout & Blocks** | `Figure` (`size`, `resolution`, `backgroundcolor`, `figure_padding`, `fontsize`, `fonts`), `Axis`, `Axis3`, nested `GridLayout` (`fig[r, c] = GridLayout()`), `Colorbar`, `Legend` (`LineElement`, `MarkerElement`, `PolyElement`), `axislegend`, `Label` (including `fig[0, :]`), `Box`, `colsize!`, `rowsize!`, `colgap!`, `rowgap!`, `resize_to_layout!` |
-| **3D `Axis3` & Recipes** | Makie v0.24 `Axis3` camera (`azimuth`, `elevation`, `perspectiveness`, `aspect`, `viewmode`, `protrusions`, view-dependent back panels/grids/spines/ticks/labels), pure-Julia z-buffered triangle rasterizer with Blinn-Phong shading, backend-agnostic `Camera3D`/`MeshBuffer3D`/`LineBuffer3D`/`ScatterBuffer3D` IR, `surface!`, `wireframe!`, 3D `lines!`, 3D `scatter!`, 3D `mesh!`, `zlims!`, `limits!`, and `Colorbar` integration |
+| **3D `Axis3` & Recipes** | Makie `Axis3` camera (`azimuth`, `elevation`, `perspectiveness`, `aspect`, `viewmode`, `protrusions`, view-dependent back panels/grids/spines/ticks/labels), pure-Julia z-buffered triangle rasterizer with Blinn-Phong shading, backend-agnostic `Camera3D`/`MeshBuffer3D`/`LineBuffer3D`/`ScatterBuffer3D` IR, `surface!`, `wireframe!`, 3D `lines!`, 3D `scatter!`, 3D `mesh!`, `zlims!`, `limits!`, and `Colorbar` integration |
 | **2D Axes & Scales** | `identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`, `DataAspect`, `AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, `limits!`, `xlims!`, `ylims!`, `hidedecorations!`, `hidespines!` |
 | **Colors, Colormaps & Themes** | Exact `wong_colors()`, `Cycled`, hex (`#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`) and CSS named colors, `(color, alpha)`, 25 built-in colormaps (`:viridis`, `:plasma`, `:inferno`, `:magma`, `:cividis`, `:turbo`, `:RdBu`, `:coolwarm`, etc.) with `Reverse` and alpha, `Theme`, `set_theme!`, `with_theme`, `theme_minimal`, `theme_dark`, `theme_black`, `theme_light`, `theme_ggplot2`, `theme_latexfonts` |
 | **2D Primitives & Recipes** | `lines!`, `scatter!`, `scatterlines!`, `barplot!` (grouped `dodge`, `stack`, horizontal `direction = :x`), `heatmap!`, `image!`, `poly!`, `mesh!`, `contour!`, `contourf!`, `band!` (`NaN`-splitting), `stairs!`, `stem!`, `hist!` (`:none`/`:pdf`/`:density`/`:probability` + edge vectors), `density!`, `boxplot!`, `violin!`, `crossbar!`, `waterfall!`, `pie!`, `series!`, `errorbars!`, `rangebars!`, `hlines!`, `vlines!`, `hspan!`, `vspan!`, `ablines!`, `linesegments!`, `text!`, `arrows!`/`arrows2d!`, `bracket!`, `spy!`, `ecdfplot!`, all 16 markers + `Char` markers, custom dash patterns, and non-mutating `FigureAxisPlot`/`AxisPlot` constructors |
