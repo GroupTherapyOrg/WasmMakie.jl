@@ -16,12 +16,21 @@ jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         version: ['1.12', '1.13']
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
+      # Binaryen_jll on Windows ships libbinaryen.dll (MinGW); its static
+      # ThreadPool destructor calls std::thread::join() during DLL_PROCESS_DETACH
+      # under the OS loader lock, deadlocking wasm-opt.exe on exit whenever >1
+      # worker thread is spawned. BINARYEN_CORES=1 keeps wasm-opt single-threaded.
+      - name: Avoid Binaryen_jll Windows DLL ThreadPool exit deadlock
+        if: runner.os == 'Windows'
+        run: echo "BINARYEN_CORES=1" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
         with:
           path: WasmMakie.jl
