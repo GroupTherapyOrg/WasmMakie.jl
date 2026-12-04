@@ -599,7 +599,7 @@ function resolve_axis3(ax::Axis3)::ResolvedAxis3
     az = mod(ax.azimuth, twopi)
     az1 = az == 0.0 ? twopi : az
     mi1 = !(0.5 * pi <= az1 < 1.5 * pi)
-    mi2 = (0.0 <= az1 < pi)
+    mi2 = (0.0 <= az1 < Float64(pi))
     mi3 = ax.elevation > 0.0
 
     # GridLayout Protrusions: (l, r, t, b); include title height in top protrusion

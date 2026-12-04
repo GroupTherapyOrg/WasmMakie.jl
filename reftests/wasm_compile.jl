@@ -20,10 +20,7 @@ function under `string(nameof(func))` (or its `Base.@ccallable` name).
 function compile_with_canvas(@nospecialize(f), argtypes::Tuple = ();
                              optimize::Bool = true,
                              world::UInt = Base.get_world_counter())
-    return WT.compile(f, argtypes;
-                      optimize = optimize,
-                      world = world,
-                      host_modules = ["canvas2d"])
+    return WasmMakie.compile_figure(f, argtypes; optimize = optimize, world = world)
 end
 
 function compile_with_canvas(functions::Vector;

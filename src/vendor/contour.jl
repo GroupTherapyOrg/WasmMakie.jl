@@ -7,8 +7,7 @@
 #   - `Dict{Tuple{Int,Int},UInt8}` cell store → DENSE Vector{UInt8} over the
 #     (nx−1)×(ny−1) cell grid (0 = no crossing; consumed cells zeroed) —
 #     Dict is banned in compiled core paths (P5), and dense is faster here
-#   - z as flat column-major Vector{Float64} + nx/ny (Matrix construction
-#     fails wasm validation, WTGAP 3aaa51b9a688)
+#   - z as flat column-major Vector{Float64} + nx/ny (matches flat-buffer plot structs)
 #   - `next_map`/`next_edge` tuple-of-tuples indexing → explicit if-chains
 #   - Curve2/ContourLevel wrappers → plain Vector{Vector{NTuple{2,Float64}}}
 

@@ -182,6 +182,15 @@ function compile_figure(
     optimize::Bool = true,
     world::UInt = Base.get_world_counter(),
 )::Vector{UInt8}
+    if isdefined(WasmTarget, :Config)
+        cfg = WasmTarget.Config(;
+            optimize = optimize,
+            world = world,
+            host_modules = ["canvas2d"],
+            ir_cache = true,
+        )
+        return WasmTarget.compile(WasmTarget.Entry(f, argtypes); config = cfg)
+    end
     return WasmTarget.compile(
         f,
         argtypes;

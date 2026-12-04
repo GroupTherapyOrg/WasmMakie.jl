@@ -54,41 +54,21 @@ function _scientific_label_precision(xs)
     return _plain_label_precision(ys)
 end
 
-# WTGAP(eeb022548784, 284d3e7059cd): both const-global String references and
-# String*SubString concatenation trap in wasm — build the minus-prefixed
-# string from bytes (the proven overlay materialization pattern).
-function _prepend_minus(rest_from::AbstractString, skip_first::Bool)
-    out = UInt8[0xe2, 0x88, 0x92] # U+2212 MINUS_SIGN
-    cu = codeunits(rest_from)
-    i = skip_first ? 2 : 1
-    while i <= length(cu)
-        push!(out, cu[i])
-        i += 1
-    end
-    return String(out)
-end
+const MINUS_SIGN = "\u2212"
 
 _replace_leading_hyphen(s::AbstractString) = startswith(s, '-') ?
-    _prepend_minus(s, true) :
+    MINUS_SIGN * SubString(s, 2) :
     String(s)
 
-# WTGAP(dd8864a83097): explicit kwarg-forwarding calls to this function trap
-# in wasm (defaulted calls are fine) — positional signature instead.
-function _format_plain_label(x::AbstractFloat, precision::Integer, minus_sign::Bool = true)
+function _format_plain_label(x::AbstractFloat, precision::Integer; minus_sign::Bool = true)
     s = Base.Ryu.writefixed(x, precision)
     return minus_sign ? _replace_leading_hyphen(s) : s
 end
 
 "Format `xs` as plain decimal strings with a uniform precision (Makie parity)."
-# WTGAP(5663ffe988fc): comprehensions whose kernel returns Strings misexecute
-# in wasm (the map-kernel deep gap) — explicit loops throughout this file.
 function format_ticks_plain(xs::AbstractArray{<:AbstractFloat}; minus_sign::Bool = true)
     precision = _plain_label_precision(xs)
-    out = String[]
-    for i in eachindex(xs)
-        push!(out, _format_plain_label(xs[i], precision, minus_sign))
-    end
-    return out
+    return [_format_plain_label(x, precision; minus_sign = minus_sign) for x in xs]
 end
 
 function _parse_ascii_exp(s::AbstractString, start_byte::Int)
@@ -210,7 +190,7 @@ function format_ticks_auto(xs::AbstractArray{<:AbstractFloat})
             base, exponent = p
             base_clean = can_strip ? _strip_trailing_zeros(base) : base
             exp_str = exponent < 0 ?
-                _prepend_minus(string(-exponent), false) :
+                MINUS_SIGN * string(-exponent) :
                 string(exponent)
             push!(out, TickLabel(base_clean * "×10", exp_str))
         end

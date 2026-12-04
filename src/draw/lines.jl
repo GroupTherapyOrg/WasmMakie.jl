@@ -8,12 +8,8 @@
 #
 # Closed-world discipline applies to this file: concrete types only.
 
-const NO_DASH = Float64[] # empty pattern = solid (host-side use only)
-# WTGAP(bec011ff5ba2, was ffd3d052c6a4 — partially fixed v0.3.1): reading a
-# const-global's length now works compiled (W-001 guard pins it), but
-# PASSING the const vector into callees still traps — compiled paths keep
-# building locally via no_dash().
-@inline no_dash() = Float64[]
+const NO_DASH = Float64[] # empty pattern = solid
+@inline no_dash() = NO_DASH
 
 # Makie linecap ints: 0 butt, 1 square, 2 round → ops table: 0 butt, 1 round, 2 square
 _canvas_linecap(cap::Int64)::Int64 = cap == 1 ? Int64(2) : (cap == 2 ? Int64(1) : Int64(0))

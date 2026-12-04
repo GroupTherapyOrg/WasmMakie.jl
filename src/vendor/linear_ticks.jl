@@ -69,13 +69,6 @@ function ge(e::EdgeInteger, x)
     end
 end
 
-# WTGAP(284df332c70f, adb7337104b3, 2412608c2d5a, e593fafe2f38) — four WasmTarget runtime traps worked around below,
-# behavior pinned by the locateticks oracle tests:
-#   (a) range broadcasts `(low:high) .* step .+ x` trap → explicit loops
-#   (b) round(x; digits=d) traps → _round_digits
-#   (c) log10./abs./diff broadcast chain traps → explicit loop
-_round_digits(x::Float64, d::Int) = (s = 10.0^d; round(x * s) / s)
-
 function locateticks(
     vmin,
     vmax,
@@ -120,12 +113,7 @@ function locateticks(
         edge = EdgeInteger(step, offset)
         low = le(edge, _vmin - best_vmin)
         high = ge(edge, _vmax - best_vmin)
-        ticks = Float64[] # WTGAP(284df332c70f): was (low:high) .* step .+ best_vmin
-        # WTGAP(e593fafe2f38): Float64 unit-range iteration traps in wasm; le/ge return
-        # whole numbers by contract, so loop over Ints
-        for ii in round(Int, low):round(Int, high)
-            push!(ticks, ii * step + best_vmin)
-        end
+        ticks = collect(Float64, (low:high) .* step .+ best_vmin)
 
         nticks = 0
         for t in ticks
@@ -147,17 +135,7 @@ function locateticks(
         (vmin <= x <= vmax) && push!(vals, x)
     end
 
-    # WTGAP(2412608c2d5a): explicit loop replaces floor(Int, minimum(log10.(abs.(diff(vals)))))
-    minlog = Inf
-    for i in 1:(length(vals) - 1)
-        l = log10(abs(vals[i + 1] - vals[i]))
-        l < minlog && (minlog = l)
-    end
-    exponent = floor(Int, minlog)
+    exponent = floor(Int, minimum(log10.(abs.(diff(vals)))))
     d = max(0, -exponent + 1)
-    out = Vector{Float64}(undef, length(vals))
-    for i in eachindex(vals)
-        out[i] = _round_digits(vals[i], d) # WTGAP(adb7337104b3)
-    end
-    return out
+    return round.(vals; digits = d)
 end

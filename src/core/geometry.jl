@@ -58,8 +58,8 @@ function mat4_translation_scale(
     return Mat4((sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, sz, 0.0, tx, ty, tz, 1.0))
 end
 
-# WTGAP(9d411ad8ae24): `ntuple(f, 16)` with a closure stack-overflows the
-# WasmTarget compiler — explicitly unrolled instead (matches what
+# WTGAP(9d411ad8ae24): `ntuple(f, 16)` with a closure fails trim verification
+# (`Base._ntuple` unresolved call) — explicitly unrolled instead (matches what
 # StaticArrays' @generated code produces, which DOES compile).
 function mat4_mul(A::Mat4, B::Mat4)
     a = A.m
