@@ -18,7 +18,7 @@
 **WasmMakie.jl** brings near 1-to-1 `CairoMakie.jl` 2D (`Axis`) and 3D (`Axis3`) drop-in parity to the browser. Tick finding, layout solving, 3D camera projection and z-buffered software rasterization, color mapping, text measurement, and Canvas2D drawing all run in pure Julia and compile directly to WasmGC via [WasmTarget.jl](https://github.com/GroupTherapyOrg/WasmTarget.jl). No Julia server, no Three.js, no precomputed screenshots, and zero web-framework lock-in.
 
 - **Live docs and interactive 2D & 3D gallery:** [grouptherapyorg.github.io/WasmMakie.jl](https://grouptherapyorg.github.io/WasmMakie.jl/)
-- **Minimal dependencies:** `WasmTarget.jl` and `Base64` (100% host-agnostic, plus an optional zero-config `Therapy.jl` package extension).
+- **Minimal dependencies:** `WasmTarget.jl` and `Base64` (100% host-agnostic, plus optional zero-config `Therapy.jl` and `Pluto.jl` package extensions).
 
 ## Example gallery
 
@@ -201,6 +201,15 @@ end
 end
 ```
 
+### 4. Pluto.jl notebooks and Snapshot.jl export (dev and build)
+
+Returning any `Figure` or `FigureAxisPlot` in a Pluto.jl cell renders crisp responsive HiDPI plots inline via `MIME"text/html"`, so the exact same notebook code runs in live Pluto development and exports to client-side WasmGC via [Snapshot.jl](https://github.com/GroupTherapyOrg/Snapshot.jl).
+
+When `AbstractPlutoDingetjes` is loaded (including automatically via `PlutoUI`), the built-in `WasmMakiePlutoExt` package extension activates with zero configuration:
+
+- **One-time font transfer:** Deduplicates the bundled Makie font atlas via `published_to_js` so `@bind` slider ticks transfer only the lightweight command stream instead of re-sending fonts, while staying compatible with Pluto Static HTML export and `Snapshot.jl`.
+- **Flicker-free `@bind` updates:** Reuses the existing `<canvas>` element in place across reactive cell re-runs and draws synchronously once fonts are cached.
+
 ## Supported API (2D & 3D)
 
 | Category | Highlights |
@@ -210,7 +219,7 @@ end
 | **2D Axes & Scales** | `identity`, `log10`, `log2`, `log`, `sqrt`, `pseudolog10`, `DataAspect`, `AxisAspect`, `xreversed`/`yreversed`, `xticklabelrotation`/`yticklabelrotation`, `LinearTicks`/`WilkinsonTicks`/explicit ticks, `linkxaxes!`/`linkyaxes!`/`linkaxes!`, `limits!`, `xlims!`, `ylims!`, `hidedecorations!`, `hidespines!` |
 | **Colors, Colormaps & Themes** | Exact `wong_colors()`, `Cycled`, hex (`#RGB`/`#RGBA`/`#RRGGBB`/`#RRGGBBAA`) and CSS named colors, `(color, alpha)`, 25 built-in colormaps (`:viridis`, `:plasma`, `:inferno`, `:magma`, `:cividis`, `:turbo`, `:RdBu`, `:coolwarm`, etc.) with `Reverse` and alpha, `Theme`, `set_theme!`, `with_theme`, `theme_minimal`, `theme_dark`, `theme_black`, `theme_light`, `theme_ggplot2`, `theme_latexfonts` |
 | **2D Primitives & Recipes** | `lines!`, `scatter!`, `scatterlines!`, `barplot!` (grouped `dodge`, `stack`, horizontal `direction = :x`), `heatmap!`, `image!`, `poly!`, `mesh!`, `contour!`, `contourf!`, `band!` (`NaN`-splitting), `stairs!`, `stem!`, `hist!` (`:none`/`:pdf`/`:density`/`:probability` + edge vectors), `density!`, `boxplot!`, `violin!`, `crossbar!`, `waterfall!`, `pie!`, `series!`, `errorbars!`, `rangebars!`, `hlines!`, `vlines!`, `hspan!`, `vspan!`, `ablines!`, `linesegments!`, `text!`, `arrows!`/`arrows2d!`, `bracket!`, `spy!`, `ecdfplot!`, all 16 markers + `Char` markers, custom dash patterns, and non-mutating `FigureAxisPlot`/`AxisPlot` constructors |
-| **Embedding & Host Contract** | `html_snippet`, `wasm_html_snippet`, `compile_figure`, `save` (`.html`, `.json`, `.png`), `import_specs`, `js_glue` (including `OffscreenCanvas` front/back-buffer `canvas2d_frame_presenter` and responsive `canvas2d_setup_hidpi`), `js_specs`, `replay_js`, `font_faces_json`, plus zero-config `WasmMakieTherapyExt` for `Therapy.jl` |
+| **Embedding & Host Contract** | `html_snippet`, `wasm_html_snippet`, `compile_figure`, `save` (`.html`, `.json`, `.png`), `import_specs`, `js_glue` (including `OffscreenCanvas` front/back-buffer `canvas2d_frame_presenter`, responsive `canvas2d_setup_hidpi`, and deduplicated `canvas2d_load_fonts`), `js_specs`, `replay_js`, `font_faces_json`, plus zero-config `WasmMakieTherapyExt` (`Therapy.jl`) and `WasmMakiePlutoExt` (`Pluto.jl`) |
 
 ## Documentation & License
 

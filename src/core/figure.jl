@@ -1710,9 +1710,13 @@ Base.iterate(ap::AxisPlot) = (ap.axis, 2)
 Base.iterate(ap::AxisPlot, st::Int) = st == 2 ? (ap.plot, 3) : nothing
 Base.length(::AxisPlot) = 2
 
-Colorbar(gp::GridPosition, fap::FigureAxisPlot; kwargs...) = Colorbar(
+@inline Colorbar(gp::GridPosition, fap::FigureAxisPlot; kwargs...) = Colorbar(
     gp,
     fap.plot;
     kwargs...,
 )
-Colorbar(gp::GridPosition, ap::AxisPlot; kwargs...) = Colorbar(gp, ap.plot; kwargs...)
+@inline Colorbar(gp::GridPosition, ap::AxisPlot; kwargs...) = Colorbar(
+    gp,
+    ap.plot;
+    kwargs...,
+)

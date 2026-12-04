@@ -2844,6 +2844,212 @@ end
     @test norm(to_json(r_host)) == norm(wasm_json)
 end
 
+@testset "First-class notebook display & WasmMakiePlutoExt" begin
+    # 1. Singleton / cached assets (zero repeated disk I/O + stable objectid)
+    @test WasmMakie._font_faces_data() === WasmMakie._font_faces_data()
+    @test objectid(WasmMakie._font_faces_data()) == objectid(WasmMakie._font_faces_data())
+    @test font_faces_json() === font_faces_json()
+    @test js_glue() === js_glue()
+    @test js_specs() === js_specs()
+    @test replay_js() === replay_js()
+    @test occursin("canvas2d_fonts_ready", js_glue())
+
+    # 2. Standard Base.show(text/html) uses responsive HiDPI + safe JSON escaping
+    fig_xss = Figure(size = (240, 160))
+    lines!(Axis(fig_xss[1, 1]; title = "a </script> b"), [0.0, 1.0], [0.0, 1.0])
+    html_std = repr(MIME"text/html"(), fig_xss)
+    @test occursin("wasmmakie-figure", html_std)
+    @test occursin("canvas2d_setup_hidpi", html_std)
+    @test occursin("canvas2d_fonts_ready", html_std)
+    @test occursin("<\\/script>", html_std)
+    @test !occursin("a </script> b", html_std)
+    @test !occursin("getPublishedObject", html_std)
+
+    # FigureAxisPlot forwards through the exact same Base.show path
+    fap_std = lines([0.0, 1.0, 2.0], [0.0, 1.0, 0.5])
+    html_fap = repr(MIME"text/html"(), fap_std)
+    @test occursin("canvas2d_setup_hidpi", html_fap)
+    @test occursin("wasmmakie-figure", html_fap)
+
+    # 3. Load AbstractPlutoDingetjes -> WasmMakiePlutoExt auto-activates
+    @eval import AbstractPlutoDingetjes
+    ext = Base.get_extension(WasmMakie, :WasmMakiePlutoExt)
+    @test ext !== nothing
+
+    # Non-Pluto IO still emits standard self-contained html_snippet
+    plain_after_ext = repr(MIME"text/html"(), fig_xss)
+    @test occursin("<canvas ", plain_after_ext)
+    @test !occursin("getPublishedObject", plain_after_ext)
+
+    # Mock Pluto IOContext with published_to_js support
+    published = Dict{String, Any}()
+    published_ids = UInt[]
+    mock_pub = (io_p, x) -> begin
+        push!(published_ids, objectid(x))
+        key = "nb/$(string(objectid(x), base = 16))"
+        published[key] = x
+        write(io_p, "/* published */ getPublishedObject(\"$(key)\")")
+    end
+    pluto_ctx(buf; cell_id = "cell-1234-5678") = IOContext(
+        buf,
+        :is_pluto => true,
+        :pluto_cell_id => cell_id,
+        :pluto_supported_integration_features => Any[
+            AbstractPlutoDingetjes.Display.published_to_js,
+        ],
+        :pluto_published_to_js => mock_pub,
+    )
+
+    fig_red = Figure(size = (200, 140), backgroundcolor = :red)
+    lines!(Axis(fig_red[1, 1]), [0.0, 1.0], [0.0, 1.0])
+    fig_blue = Figure(size = (200, 140), backgroundcolor = :blue)
+    lines!(Axis(fig_blue[1, 1]), [0.0, 1.0], [1.0, 0.0])
+
+    buf1 = IOBuffer()
+    show(pluto_ctx(buf1), MIME"text/html"(), fig_red)
+    out1 = String(take!(buf1))
+
+    # Payload deduplicates the ~1.9 MB font atlas via published_to_js
+    @test occursin("<script id=\"wasmmakie-pluto-cell-123-1\">", out1)
+    @test occursin("getPublishedObject(", out1)
+    @test !occursin("data:font/otf;base64,", out1)
+    @test ncodeunits(out1) < 80_000 # ~20 KB vs ~1.93 MB inline
+    @test occursin("wasmmakie-figure", out1)
+    @test occursin("return __root;", out1)
+
+    # Snapshot.jl differential oracle regex contract MUST match verbatim
+    replay_re = r"replayCommands\((\[.*?\]), __canvas, canvas2d_imports"s
+    m_oracle = match(replay_re, out1)
+    @test m_oracle !== nothing
+    @test startswith(m_oracle.captures[1], "[")
+
+    # Second render (re-run of the same cell) gets the EXACT same stable script id
+    # and publishes the EXACT same singleton objectid (100% Pluto cache hit)
+    buf2 = IOBuffer()
+    show(pluto_ctx(buf2), MIME"text/html"(), fig_blue)
+    out2 = String(take!(buf2))
+    @test occursin("<script id=\"wasmmakie-pluto-cell-123-1\">", out2)
+
+    # FigureAxisPlot in Pluto also routes through WasmMakiePlutoExt
+    buf_fap = IOBuffer()
+    show(pluto_ctx(buf_fap), MIME"text/html"(), fap_std)
+    out_fap = String(take!(buf_fap))
+    @test occursin("getPublishedObject(", out_fap)
+    @test !occursin("data:font/otf;base64,", out_fap)
+    @test length(unique(published_ids)) == 1
+    @test length(published) == 1
+
+    # Multiple figures in the SAME cell render get distinct deterministic IDs (-1, -2)
+    buf_multi = IOBuffer()
+    ctx_multi = pluto_ctx(buf_multi; cell_id = "multi123")
+    show(ctx_multi, MIME"text/html"(), fig_red)
+    show(ctx_multi, MIME"text/html"(), fig_blue)
+    out_multi = String(take!(buf_multi))
+    @test occursin("<script id=\"wasmmakie-pluto-multi123-1\">", out_multi)
+    @test occursin("<script id=\"wasmmakie-pluto-multi123-2\">", out_multi)
+
+    # Older Pluto fallback (:is_pluto => true without published_to_js)
+    buf_old = IOBuffer()
+    show(IOContext(buf_old, :is_pluto => true), MIME"text/html"(), fig_red)
+    out_old = String(take!(buf_old))
+    @test occursin("<script id=\"wasmmakie-pluto-1\">", out_old)
+    @test occursin("data:font/otf;base64,", out_old)
+    @test occursin("return __root;", out_old)
+
+    # 4. Headless Chromium verification:
+    #    (a) Multi-figure font race fix (fig1 fonts=true, fig2 fonts=false)
+    #    (b) Pluto live in-place `this` canvas reuse + transparent clear + Snapshot mount
+    script = joinpath(dirname(@__DIR__), "assets", "render_page.mjs")
+    m1 = match(r"<script[^>]*>(.*)</script>"s, out1)
+    m2 = match(r"<script[^>]*>(.*)</script>"s, out2)
+    @test m1 !== nothing && m2 !== nothing
+    code1 = m1.captures[1]
+    code2 = m2.captures[1]
+    pub_key = only(keys(published))
+
+    dir = mktempdir()
+    test_html = joinpath(dir, "pluto_and_fonts.html")
+    write(
+        test_html,
+        """<!doctype html><html><body>
+        $(html_snippet(fig_red; id = "f1", fonts = true, hidpi = true))
+        $(html_snippet(fig_blue; id = "f2", fonts = false, hidpi = true))
+        <div id="pluto-host"></div>
+        <div id="snap-host"></div>
+        <script>
+        (async function () {
+          const runPlutoScript = async (code, thisVal, getPub) => {
+            const fn = Function("getPublishedObject", "\\"use strict\\"; return (async () => {" + code + "})()");
+            return await fn.bind(thisVal)(getPub);
+          };
+          const pubFaces = $(font_faces_json());
+          const getPub = (id) => id === "$(pub_key)" ? pubFaces : undefined;
+
+          // Wait for static multi-figure snippets to finish (tests font race fix)
+          const waitDone = (el) => new Promise((res) => {
+            (function poll() {
+              if (el && el.dataset.wasmmakieDone === "1") res();
+              else setTimeout(poll, 10);
+            })();
+          });
+          await waitDone(document.getElementById("f1"));
+          await waitDone(document.getElementById("f2"));
+
+          const code1 = $(repr(code1));
+          const code2 = $(repr(code2));
+
+          // Pluto Run 1 (red) -> creates root + canvas
+          const host = document.getElementById("pluto-host");
+          const r1 = await runPlutoScript(code1, null, getPub);
+          host.appendChild(r1);
+          const c1 = r1.querySelector("canvas");
+          const px1 = c1.getContext("2d").getImageData(2, 2, 1, 1).data;
+
+          // Pluto Run 2 (@bind tick -> blue) -> MUST reuse exact same root & canvas in place
+          const r2 = await runPlutoScript(code2, r1, getPub);
+          const c2 = r2.querySelector("canvas");
+          const px2 = c2.getContext("2d").getImageData(2, 2, 1, 1).data;
+
+          // Snapshot static mount (this === undefined)
+          const rSnap = await runPlutoScript(code1, undefined, getPub);
+          document.getElementById("snap-host").appendChild(rSnap);
+          const cSnap = rSnap.querySelector("canvas");
+          const pxSnap = cSnap.getContext("2d").getImageData(2, 2, 1, 1).data;
+
+          const ok = (
+            r2 === r1 &&
+            c2 === c1 &&
+            px1[0] > 200 && px1[2] < 30 &&
+            px2[2] > 200 && px2[0] < 30 &&
+            pxSnap[0] > 200 && pxSnap[2] < 30 &&
+            globalThis.__wasmmakieFontKeys && globalThis.__wasmmakieFontKeys.size >= 5
+          );
+          if (!ok) {
+            window.__error = "pluto/font check failed: " + JSON.stringify({
+              sameRoot: r2 === r1, sameCanvas: c2 === c1,
+              px1: Array.from(px1), px2: Array.from(px2), pxSnap: Array.from(pxSnap),
+              fontKeys: globalThis.__wasmmakieFontKeys ? globalThis.__wasmmakieFontKeys.size : 0
+            });
+          } else {
+            // Paint a tiny marker on #c? No, render_page.mjs snapshots #c or canvas;
+            // reuse c2 as #c so render_page.mjs exits cleanly with 0.
+            c2.id = "c";
+            window.__done = true;
+          }
+        })();
+        </script>
+        </body></html>""",
+    )
+    png_out = joinpath(dir, "pluto_and_fonts.png")
+    out_p = IOBuffer()
+    proc_p = run(pipeline(ignorestatus(`node $script $test_html $png_out`); stdout = out_p))
+    if proc_p.exitcode == 2
+        @test_skip "playwright unavailable"
+    else
+        @test proc_p.exitcode == 0
+    end
+end
+
 @testset "WasmMakie scaffold" begin
     @test WasmMakie isa Module
     @test pkgversion(WasmMakie) isa VersionNumber
@@ -2859,3 +3065,38 @@ end
         end
     end
 end
+
+@testset "non-mutating FigureAxisPlot/AxisPlot WasmGC compilation" begin
+    function _fap_plain(k::Int64)::Int64
+        xs = Float64[0.0, 1.0, 2.0, 3.0]
+        ys = Float64[0.0, sin(Float64(k)), sin(2.0 * Float64(k)), sin(3.0 * Float64(k))]
+        WasmMakie.render!(WasmMakie.lines(xs, ys), WasmMakie.WasmCtx())
+        return Int64(0)
+    end
+    function _fap_kwargs(k::Int64)::Int64
+        xs = Float64[0.0, 1.0, 2.0, 3.0]
+        ys = Float64[0.0, sin(Float64(k)), sin(2.0 * Float64(k)), sin(3.0 * Float64(k))]
+        fap = WasmMakie.lines(
+            xs,
+            ys;
+            figure = (; size = (720, 360)),
+            axis = (; title = "Hi"),
+            color = :crimson,
+        )
+        WasmMakie.render!(fap, WasmMakie.WasmCtx())
+        return Int64(0)
+    end
+    function _ap_gridpos(k::Int64)::Int64
+        xs = Float64[0.0, 1.0, 2.0, 3.0]
+        ys = Float64[0.0, sin(Float64(k)), sin(2.0 * Float64(k)), sin(3.0 * Float64(k))]
+        fig = WasmMakie.Figure()
+        WasmMakie.lines(fig[1, 1], xs, ys; axis = (; title = "GP"), color = :navy)
+        WasmMakie.render!(fig, WasmMakie.WasmCtx())
+        return Int64(0)
+    end
+
+    @test length(WasmMakie.compile_figure(_fap_plain, (Int64,))) > 1000
+    @test length(WasmMakie.compile_figure(_fap_kwargs, (Int64,))) > 1000
+    @test length(WasmMakie.compile_figure(_ap_gridpos, (Int64,))) > 1000
+end
+

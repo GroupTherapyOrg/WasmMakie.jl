@@ -62,6 +62,39 @@ function _base64encode(bytes::Vector{UInt8})
     return String(out)
 end
 
+const _FONT_CACHE_LOCK = ReentrantLock()
+const _FONT_FACES_DATA_CACHE = Ref{Union{Nothing, Vector{Dict{String, Any}}}}(nothing)
+const _FONT_FACES_JSON_CACHE = Ref{Union{Nothing, String}}(nothing)
+
+# Cached singleton array of `{family, weight, style, url}` dicts. Returning the
+# same immutable object across calls lets notebook hosts deduplicate the ~1.9 MB
+# font payload by object identity across cells and reactive slider ticks.
+function _font_faces_data()::Vector{Dict{String, Any}}
+    cached = _FONT_FACES_DATA_CACHE[]
+    cached !== nothing && return cached
+    return lock(_FONT_CACHE_LOCK) do
+        cached2 = _FONT_FACES_DATA_CACHE[]
+        cached2 !== nothing && return cached2
+        faces = Dict{String, Any}[]
+        for (family, weight, style, file) in FONT_FACES
+            bytes = read(joinpath(FONTS_DIR, file))
+            b64 = _base64encode(bytes)
+            url = "data:$(_font_mime(file));base64,$(b64)"
+            push!(
+                faces,
+                Dict{String, Any}(
+                    "family" => family,
+                    "weight" => weight,
+                    "style" => style,
+                    "url" => url,
+                ),
+            )
+        end
+        _FONT_FACES_DATA_CACHE[] = faces
+        return faces
+    end
+end
+
 """
     font_faces_json() -> String
 
@@ -71,16 +104,21 @@ expects. Hosts that serve font files themselves can build the same shape with
 plain URLs instead.
 """
 function font_faces_json()
-    entries = String[]
-    for (family, weight, style, file) in FONT_FACES
-        bytes = read(joinpath(FONTS_DIR, file))
-        b64 = _base64encode(bytes)
-        url = "data:$(_font_mime(file));base64,$(b64)"
-        push!(
-            entries,
-            "{\"family\":\"$(family)\",\"weight\":$(weight)," *
-                "\"style\":\"$(style)\",\"url\":\"$(url)\"}",
-        )
+    cached = _FONT_FACES_JSON_CACHE[]
+    cached !== nothing && return cached
+    return lock(_FONT_CACHE_LOCK) do
+        cached2 = _FONT_FACES_JSON_CACHE[]
+        cached2 !== nothing && return cached2
+        entries = String[]
+        for face in _font_faces_data()
+            push!(
+                entries,
+                "{\"family\":\"$(face["family"])\",\"weight\":$(face["weight"])," *
+                    "\"style\":\"$(face["style"])\",\"url\":\"$(face["url"])\"}",
+            )
+        end
+        json = "[" * join(entries, ",") * "]"
+        _FONT_FACES_JSON_CACHE[] = json
+        return json
     end
-    return "[" * join(entries, ",") * "]"
 end

@@ -400,6 +400,10 @@ function import_specs()
     ]
 end
 
+const _OPS_JS_CACHE_LOCK = ReentrantLock()
+const _JS_SPECS_CACHE = Ref{Union{Nothing, String}}(nothing)
+const _JS_GLUE_CACHE = Ref{Union{Nothing, String}}(nothing)
+
 # ── artifact 3: replay specs ────────────────────────────────────────────
 """
     js_specs() -> String
@@ -410,14 +414,22 @@ generated from the ops table. `assets/replay.js` uses it to convert plain JSON
 values back into wasm-shaped arguments (BigInt for I64) before calling the glue.
 """
 function js_specs()
-    entries = join(
-        [
-            "\"$(op.name)\":[$(join(["\"$(_wasm_type(T))\"" for (_, T) in op.args], ","))]"
-            for op in CANVAS_OPS
-        ],
-        ",",
-    )
-    return "{" * entries * "}"
+    cached = _JS_SPECS_CACHE[]
+    cached !== nothing && return cached
+    return lock(_OPS_JS_CACHE_LOCK) do
+        cached2 = _JS_SPECS_CACHE[]
+        cached2 !== nothing && return cached2
+        entries = join(
+            [
+                "\"$(op.name)\":[$(join(["\"$(_wasm_type(T))\"" for (_, T) in op.args], ","))]"
+                for op in CANVAS_OPS
+            ],
+            ",",
+        )
+        out = "{" * entries * "}"
+        _JS_SPECS_CACHE[] = out
+        return out
+    end
 end
 
 # ── artifact 4: the JS glue ─────────────────────────────────────────────
@@ -429,11 +441,16 @@ The canonical JS import-object factory, generated from the ops table. Defines
 context; returns the object to pass as the `canvas2d` wasm import module.
 Also defines HiDPI scaling (`canvas2d_setup_hidpi`) and the standards-based
 frame helpers `canvas2d_create_back_buffer`, `canvas2d_present_frame`,
-`canvas2d_frame_presenter`, and `canvas2d_load_fonts`.
+`canvas2d_frame_presenter`, `canvas2d_fonts_ready`, and `canvas2d_load_fonts`.
 """
 function js_glue()
-    entries = join(["    $(op.name): $(op.js)" for op in CANVAS_OPS], ",\n")
-    return """
+    cached = _JS_GLUE_CACHE[]
+    cached !== nothing && return cached
+    return lock(_OPS_JS_CACHE_LOCK) do
+        cached2 = _JS_GLUE_CACHE[]
+        cached2 !== nothing && return cached2
+        entries = join(["    $(op.name): $(op.js)" for op in CANVAS_OPS], ",\n")
+        out = """
 function canvas2d_imports(target) {
   const ctx = (target && target.getContext) ? target.getContext('2d') : target;
   const S = { grads: [], buf: '', dash: [], img: null, imgW: 0, imgH: 0, imgI: 0,
@@ -514,19 +531,71 @@ function canvas2d_frame_presenter(front) {
     get presented() { return presented; },
   };
 }
+function canvas2d_fonts_ready(faces) {
+  if (typeof document === 'undefined' || !document.fonts) return true;
+  const g = (typeof globalThis !== 'undefined') ? globalThis : window;
+  if (g.__wasmmakieFontsPending > 0) return false;
+  if (!faces || faces.length === 0) return true;
+  const loaded = g.__wasmmakieFontKeys;
+  if (!loaded) return false;
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    if (!loaded.has(f.family + '|' + f.weight + '|' + f.style)) return false;
+  }
+  return true;
+}
 async function canvas2d_load_fonts(faces) {
   if (typeof document === 'undefined' || !document.fonts) return false;
-  // allSettled + per-face try: a strict font sanitizer (Firefox warns and
-  // can reject DejaVu glyf bboxes) must NEVER block drawing — text falls
-  // back to the next family in the stack instead
-  await Promise.allSettled(faces.map(f => {
+  const g = (typeof globalThis !== 'undefined') ? globalThis : window;
+  const loaded = g.__wasmmakieFontKeys || (g.__wasmmakieFontKeys = new Set());
+  const inflight = g.__wasmmakieFontPromises || (g.__wasmmakieFontPromises = new Map());
+  if (!faces || faces.length === 0) {
+    if (g.__wasmmakieFontsPromise) await g.__wasmmakieFontsPromise;
+    return true;
+  }
+  const tasks = [];
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    const key = f.family + '|' + f.weight + '|' + f.style;
+    if (loaded.has(key)) continue;
+    if (inflight.has(key)) {
+      tasks.push(inflight.get(key));
+      continue;
+    }
+    // allSettled + per-face try: a strict font sanitizer (Firefox warns and
+    // can reject DejaVu glyf bboxes) must NEVER block drawing — text falls
+    // back to the next family in the stack instead
+    let p;
     try {
-      return new FontFace(f.family, 'url(' + f.url + ')',
-                          { weight: String(f.weight), style: f.style })
-        .load().then(face => { document.fonts.add(face); });
-    } catch (e) { return Promise.resolve(); }
-  }));
+      p = new FontFace(f.family, 'url(' + f.url + ')',
+                       { weight: String(f.weight), style: f.style })
+        .load().then(
+          face => { document.fonts.add(face); loaded.add(key); inflight.delete(key); },
+          () => { loaded.add(key); inflight.delete(key); }
+        );
+    } catch (e) {
+      loaded.add(key);
+      p = Promise.resolve();
+    }
+    inflight.set(key, p);
+    tasks.push(p);
+  }
+  if (tasks.length === 0) {
+    if (g.__wasmmakieFontsPromise) await g.__wasmmakieFontsPromise;
+    return true;
+  }
+  g.__wasmmakieFontsPending = (g.__wasmmakieFontsPending || 0) + 1;
+  const prev = g.__wasmmakieFontsPromise || Promise.resolve();
+  const batch = Promise.allSettled(tasks);
+  const chain = prev.then(() => batch, () => batch).finally(() => {
+    g.__wasmmakieFontsPending = Math.max(0, (g.__wasmmakieFontsPending || 1) - 1);
+  });
+  g.__wasmmakieFontsPromise = chain;
+  await chain;
   return true;
 }
 """
+        _JS_GLUE_CACHE[] = out
+        return out
+    end
 end
