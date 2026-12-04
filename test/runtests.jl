@@ -3065,3 +3065,38 @@ end
         end
     end
 end
+
+@testset "non-mutating FigureAxisPlot/AxisPlot WasmGC compilation" begin
+    function _fap_plain(k::Int64)::Int64
+        xs = Float64[0.0, 1.0, 2.0, 3.0]
+        ys = Float64[0.0, sin(Float64(k)), sin(2.0 * Float64(k)), sin(3.0 * Float64(k))]
+        WasmMakie.render!(WasmMakie.lines(xs, ys), WasmMakie.WasmCtx())
+        return Int64(0)
+    end
+    function _fap_kwargs(k::Int64)::Int64
+        xs = Float64[0.0, 1.0, 2.0, 3.0]
+        ys = Float64[0.0, sin(Float64(k)), sin(2.0 * Float64(k)), sin(3.0 * Float64(k))]
+        fap = WasmMakie.lines(
+            xs,
+            ys;
+            figure = (; size = (720, 360)),
+            axis = (; title = "Hi"),
+            color = :crimson,
+        )
+        WasmMakie.render!(fap, WasmMakie.WasmCtx())
+        return Int64(0)
+    end
+    function _ap_gridpos(k::Int64)::Int64
+        xs = Float64[0.0, 1.0, 2.0, 3.0]
+        ys = Float64[0.0, sin(Float64(k)), sin(2.0 * Float64(k)), sin(3.0 * Float64(k))]
+        fig = WasmMakie.Figure()
+        WasmMakie.lines(fig[1, 1], xs, ys; axis = (; title = "GP"), color = :navy)
+        WasmMakie.render!(fig, WasmMakie.WasmCtx())
+        return Int64(0)
+    end
+
+    @test length(WasmMakie.compile_figure(_fap_plain, (Int64,))) > 1000
+    @test length(WasmMakie.compile_figure(_fap_kwargs, (Int64,))) > 1000
+    @test length(WasmMakie.compile_figure(_ap_gridpos, (Int64,))) > 1000
+end
+

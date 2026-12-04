@@ -7,6 +7,7 @@
 * **Responsive HiDPI Notebook Display:** `Base.show(::IO, ::MIME"text/html", ::Figure)` and `::FigureAxisPlot` now default to `hidpi = true` for crisp Retina rendering and responsive cell-width scaling across Pluto, Jupyter, VS Code, Quarto, and Documenter.
 * **Race-Free, Deduplicated Font Loader (`canvas2d_load_fonts` / `canvas2d_fonts_ready`):** Shared global in-flight and settled font state across figures on the same page, fixing the multi-figure SSR race condition where subsequent `fonts = false` figures could draw before the first figure finished loading Makie fonts, and enabling synchronous drawing with zero flash once fonts are cached.
 * **Performance & Safety:** Cached `font_faces_json()`, `_font_faces_data()`, `js_glue()`, `js_specs()`, and `replay_js()` thread-safely in Julia; added `</` script-tag escaping in embedded JSON command streams; and made canvas resolution safe for both duplicated inline HTML fragments and SPA `<head>` script re-execution.
+* **Non-Mutating Constructors in WasmGC:** Marked generated non-mutating plot wrappers (`lines(xs, ys; ...)`, `scatter(...)`, `wireframe(...)`, etc.) and `Colorbar` forwarders `@inline` with `Vararg{Any, N}` specialization so `FigureAxisPlot` / `AxisPlot` calls compile cleanly through `WasmTarget` without uninlined `Base.Pairs` or `Core._apply_iterate` invokes.
 
 ## [0.3.1]
 

@@ -47,17 +47,22 @@ const _NONMUTATING_PLOTS = (
 
 for (fn, fn!) in _NONMUTATING_PLOTS
     @eval begin
-        function $fn(gp::GridPosition, args...; axis::NamedTuple = NamedTuple(), kwargs...)
+        @inline function $fn(
+            gp::GridPosition,
+            args::Vararg{Any, N};
+            axis::NamedTuple = NamedTuple(),
+            kwargs...,
+        ) where {N}
             ax = Axis(gp; axis...)
             plt = $fn!(ax, args...; kwargs...)
             return AxisPlot(ax, plt)
         end
-        function $fn(
-            args...;
+        @inline function $fn(
+            args::Vararg{Any, N};
             figure::NamedTuple = NamedTuple(),
             axis::NamedTuple = NamedTuple(),
             kwargs...,
-        )
+        ) where {N}
             fig = Figure(; figure...)
             ax = Axis(fig[1, 1]; axis...)
             plt = $fn!(ax, args...; kwargs...)

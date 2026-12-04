@@ -643,18 +643,23 @@ end
 
 # ── Non-mutating 3D Constructors (wireframe, plus 3D surface) ────────────────
 
-function wireframe(gp::GridPosition, args...; axis::NamedTuple = NamedTuple(), kwargs...)
+@inline function wireframe(
+    gp::GridPosition,
+    args::Vararg{Any, N};
+    axis::NamedTuple = NamedTuple(),
+    kwargs...,
+) where {N}
     ax = Axis3(gp; axis...)
     plt = wireframe!(ax, args...; kwargs...)
     return AxisPlot(ax, plt)
 end
 
-function wireframe(
-    args...;
+@inline function wireframe(
+    args::Vararg{Any, N};
     figure::NamedTuple = NamedTuple(),
     axis::NamedTuple = NamedTuple(),
     kwargs...,
-)
+) where {N}
     fig = Figure(; figure...)
     ax = Axis3(fig[1, 1]; axis...)
     plt = wireframe!(ax, args...; kwargs...)
