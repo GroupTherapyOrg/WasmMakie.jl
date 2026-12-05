@@ -3,6 +3,14 @@ using WasmMakie
 import WasmTarget
 import Base64 as _B64check
 
+const REQUIRE_BROWSER = get(ENV, "WASMMAKIE_REQUIRE_BROWSER", "") == "1"
+function _playwright_skip_or_fail()
+    if REQUIRE_BROWSER
+        error("WASMMAKIE_REQUIRE_BROWSER=1 is set, but Playwright Chromium is unavailable")
+    end
+    @test_skip "playwright unavailable"
+end
+
 @testset "ops table (F-002)" begin
     ops = WasmMakie.CANVAS_OPS
     @test length(ops) == 72
@@ -16,7 +24,7 @@ import Base64 as _B64check
     end
 
     # Stubs: safe no-ops natively on host CPU, and overlaid to native ccall((:op, "canvas2d"), ...)
-    # in WasmTarget.METHOD_TABLE for WasmTarget v0.6 WasmGC compilation.
+    # via WasmTarget.@wasm_overlay for WasmTarget WasmGC compilation.
     @test WasmMakie.WASMTARGET_V2 === true
     @test WasmMakie.canvas_begin_path() === Int64(0)
     @test WasmMakie.canvas_move_to(1.0, 2.0) === Int64(0)
@@ -25,15 +33,16 @@ import Base64 as _B64check
     @test WasmMakie.canvas_gradient_linear_new(0.0, 0.0, 1.0, 1.0) === Int64(0)
     @test WasmMakie.canvas_measure_text_buf_width() === 0.0
     @test WasmMakie.canvas_device_pixel_ratio() === 0.0
+    mt = isdefined(WasmTarget, :EXT_METHOD_TABLE) ? WasmTarget.EXT_METHOD_TABLE : WasmTarget.METHOD_TABLE
     for op in ops
-        # every op has a native stub + WasmTarget.METHOD_TABLE :foreigncall overlay
+        # every op has a native stub + WasmTarget overlay :foreigncall
         f = getfield(WasmMakie, Symbol(:canvas_, op.name))
         @test length(methods(f)) == 1
         @test only(methods(f)).nargs == length(op.args) + 1
         sig = Tuple{typeof(f), [T for (_, T) in op.args]...}
         om = Base._methods_by_ftype(
             sig,
-            WasmTarget.METHOD_TABLE,
+            mt,
             1,
             Base.get_world_counter(),
         )
@@ -301,7 +310,7 @@ end
         probes = [(12, 12), (5, 5), (150, 80)],
     )
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.png[1:8] == UInt8[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         @test png_dims(res.png) == (200, 100)
@@ -374,7 +383,7 @@ end
         probes = [(12, 12), (150, 10), (151, 10), (2, 92), (199, 99)],
     )
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.pixels[(12, 12)] == (255, 0, 0, 255)  # red rect
         @test res.pixels[(150, 10)] == (0, 255, 0, 255) # image px 1: green
@@ -467,7 +476,8 @@ end
 
 @testset "colormaps + interpolation (C-004) — Makie oracle hardcoded" begin
     @test length(WasmMakie.VIRIDIS) == 256
-    @test all(c -> all(0.0 .<= c .<= 1.0), WasmMakie.VIRIDIS)
+    @test eltype(WasmMakie.VIRIDIS) === UInt32
+    @test all(c -> all(0.0 .<= WasmMakie._unpack_rgb(c) .<= 1.0), WasmMakie.VIRIDIS)
 
     # oracle samples captured from Makie.interpolated_getindex(to_colormap(:viridis), t)
     oracle = [
@@ -480,7 +490,7 @@ end
     ]
     for (t, want) in oracle
         got = WasmMakie.colormap_color(t)
-        @test all(abs.(got .- want) .< 1.0e-7) # Float64 lerp vs Makie's Float32
+        @test all(abs.(got .- want) .< (1.0 / 255.0 + 1.0e-7)) # UInt32 LUT matches 8-bit canvas output
     end
 
     # range-normalized variant clamps and maps
@@ -1123,7 +1133,7 @@ end
     render!(fig, r)
     res = render_commands(to_json(r); width = 200, height = 150, probes = [(100, 100)])
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         px = res.pixels[(100, 100)]
         @test px[1] + px[2] + px[3] < 720 # inked (not white) near center
@@ -1147,12 +1157,12 @@ end
     @test occursin("<canvas id=\"c\" width=\"200\" height=\"150\">", snip)
     @test occursin("canvas2d_imports", snip)                    # glue embedded
     @test occursin("replayCommands", snip)                      # replayer embedded
-    @test occursin("data:font/otf;base64,", snip)               # fonts embedded
+    @test occursin("data:font/woff2;base64,", snip)             # subset WOFF2 fonts embedded
     @test !occursin("http://", snip) && !occursin("src=", snip) # self-contained
     # auto ids are unique
     @test html_snippet(fig) != html_snippet(fig)
     # fonts can be omitted for hosts that load them once globally
-    @test !occursin("data:font/otf", html_snippet(fig; fonts = false))
+    @test !occursin("data:font/woff2", html_snippet(fig; fonts = false))
 
     # MIME show emits the snippet (notebooks/docs get inline figures)
     io = IOBuffer()
@@ -1183,7 +1193,7 @@ end
         stdout = out,
     ))
     if proc.exitcode == 2
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         sout = String(take!(out))
         @test proc.exitcode == 0
@@ -1205,7 +1215,7 @@ end
         stdout = out2,
     ))
     if proc2.exitcode == 2
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         sout2 = String(take!(out2))
         @test proc2.exitcode == 0
@@ -1238,7 +1248,7 @@ end
     # browser pixels: first real WasmMakie-rendered figure
     res = render_commands(to_json(r); width = 300, height = 200, probes = [(3, 3)])
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.pixels[(3, 3)] == (255, 255, 255, 255) # figure bg
         img = res.png
@@ -1341,7 +1351,7 @@ end
         probes = [(3, 3), (40, 80), (170, 40), (50, 130), (155, 125), (185, 125)],
     )
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.pixels[(3, 3)] == (255, 255, 255, 255)   # background
         @test res.pixels[(40, 80)] == (0, 0, 255, 255)     # blue polyline
@@ -1413,7 +1423,7 @@ end
     # and the module draws real pixels in the browser
     res = render_wasm(bytes, "w002_figure"; width = 300, height = 200, probes = [(3, 3)])
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.pixels[(3, 3)] == (255, 255, 255, 255)
     end
@@ -1870,7 +1880,7 @@ end
     # glue contract: loader + real family names in the fam table
     glue = js_glue()
     @test occursin("canvas2d_load_fonts", glue)
-    @test occursin("TeX Gyre Heros Makie", glue)
+    @test occursin("WasmMakie Heros", glue)
     @test occursin("DejaVu Sans", glue)
 
     # local base64 (kept dependency-free) matches the stdlib encoder
@@ -1879,10 +1889,13 @@ end
         @test WasmMakie._base64encode(b) == _B64check.base64encode(b)
     end
 
-    # faces JSON is self-contained (data: URLs) and well-formed
+    # faces JSON is self-contained (data: URLs): WOFF2 subset default, full_fonts includes DejaVu TTF
     faces = font_faces_json()
-    @test startswith(faces, "[") && occursin("data:font/otf;base64,", faces)
-    @test occursin("data:font/ttf;base64,", faces)
+    @test startswith(faces, "[") && occursin("data:font/woff2;base64,", faces)
+    @test !occursin("data:font/ttf;base64,", faces)
+    faces_full = font_faces_json(; full_fonts = true)
+    @test occursin("data:font/woff2;base64,", faces_full)
+    @test occursin("data:font/ttf;base64,", faces_full)
 
     # Chromium proof: fonts actually load and register — page paints the
     # check result into pixel (1,1): green = both families available
@@ -1895,9 +1908,9 @@ end
     window.__done = false;
     (async () => {
       try {
-        await canvas2d_load_fonts($(faces));
-        const ok = document.fonts.check('12px "TeX Gyre Heros Makie"') &&
-                   document.fonts.check('italic 700 12px "TeX Gyre Heros Makie"') &&
+        await canvas2d_load_fonts($(faces_full));
+        const ok = document.fonts.check('12px "WasmMakie Heros"') &&
+                   document.fonts.check('italic 700 12px "WasmMakie Heros"') &&
                    document.fonts.check('12px "DejaVu Sans"');
         const ctx = document.getElementById('c').getContext('2d');
         ctx.fillStyle = ok ? 'rgb(0,255,0)' : 'rgb(255,0,0)';
@@ -1917,7 +1930,7 @@ end
         stdout = out,
     ))
     if proc.exitcode == 2
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test proc.exitcode == 0
         @test occursin("PROBE 1,1 = 0,255,0,255", String(take!(out)))
@@ -1938,7 +1951,7 @@ end
     WasmMakie.fill_text_buf(rctx, 10.0, 45.0)
     res = render_commands(to_json(rctx); width = 120, height = 60, probes = [(3, 3)])
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.pixels[(3, 3)] == (255, 255, 255, 255) # background untouched
         # decode the PNG row sweep is overkill — ink presence via probe grid
@@ -2050,7 +2063,7 @@ end
         probes = [(10, 2), (40, 2), (60, 2), (110, 2)],
     )
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.pixels[(10, 2)] == (255, 0, 0, 255)     # inside any plausible M
         @test res.pixels[(40, 2)] == (255, 0, 0, 255)     # M advance ≥ ~45px @64
@@ -2367,7 +2380,7 @@ end
         probes = [(px, py), (110, 10)],
     )
     if res === nothing
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test res.pixels[(px, py)][1] < 128 # crossbar ink where the table says
         @test res.pixels[(110, 10)] == (255, 255, 255, 255)
@@ -2909,11 +2922,11 @@ end
     show(pluto_ctx(buf1), MIME"text/html"(), fig_red)
     out1 = String(take!(buf1))
 
-    # Payload deduplicates the ~1.9 MB font atlas via published_to_js
+    # Payload deduplicates the bundled font atlas via published_to_js
     @test occursin("<script id=\"wasmmakie-pluto-cell-123-1\">", out1)
     @test occursin("getPublishedObject(", out1)
-    @test !occursin("data:font/otf;base64,", out1)
-    @test ncodeunits(out1) < 80_000 # ~20 KB vs ~1.93 MB inline
+    @test !occursin("data:font/woff2;base64,", out1)
+    @test ncodeunits(out1) < 80_000 # ~20 KB vs ~100 KB inline
     @test occursin("wasmmakie-figure", out1)
     @test occursin("return __root;", out1)
 
@@ -2935,7 +2948,7 @@ end
     show(pluto_ctx(buf_fap), MIME"text/html"(), fap_std)
     out_fap = String(take!(buf_fap))
     @test occursin("getPublishedObject(", out_fap)
-    @test !occursin("data:font/otf;base64,", out_fap)
+    @test !occursin("data:font/woff2;base64,", out_fap)
     @test length(unique(published_ids)) == 1
     @test length(published) == 1
 
@@ -2953,7 +2966,7 @@ end
     show(IOContext(buf_old, :is_pluto => true), MIME"text/html"(), fig_red)
     out_old = String(take!(buf_old))
     @test occursin("<script id=\"wasmmakie-pluto-1\">", out_old)
-    @test occursin("data:font/otf;base64,", out_old)
+    @test occursin("data:font/woff2;base64,", out_old)
     @test occursin("return __root;", out_old)
 
     # 4. Headless Chromium verification:
@@ -3022,7 +3035,7 @@ end
             px1[0] > 200 && px1[2] < 30 &&
             px2[2] > 200 && px2[0] < 30 &&
             pxSnap[0] > 200 && pxSnap[2] < 30 &&
-            globalThis.__wasmmakieFontKeys && globalThis.__wasmmakieFontKeys.size >= 5
+            globalThis.__wasmmakieFontKeys && globalThis.__wasmmakieFontKeys.size >= 4
           );
           if (!ok) {
             window.__error = "pluto/font check failed: " + JSON.stringify({
@@ -3044,7 +3057,7 @@ end
     out_p = IOBuffer()
     proc_p = run(pipeline(ignorestatus(`node $script $test_html $png_out`); stdout = out_p))
     if proc_p.exitcode == 2
-        @test_skip "playwright unavailable"
+        _playwright_skip_or_fail()
     else
         @test proc_p.exitcode == 0
     end
@@ -3098,5 +3111,274 @@ end
     @test length(WasmMakie.compile_figure(_fap_plain, (Int64,))) > 1000
     @test length(WasmMakie.compile_figure(_fap_kwargs, (Int64,))) > 1000
     @test length(WasmMakie.compile_figure(_ap_gridpos, (Int64,))) > 1000
+end
+
+function _wave2a_opt_kernel()::Int64
+    fig = WasmMakie.Figure(size = (240.0, 180.0))
+    ax = WasmMakie.Axis(fig[1, 1])
+    WasmMakie.lines!(ax, Float64[0.0, 1.0], Float64[0.0, 1.0])
+    WasmMakie.render!(fig, WasmMakie.WasmCtx())
+    return Int64(0)
+end
+
+function _wave2a_surf_kernel()::Int64
+    xs = Float64[0.0, 1.0, 2.0]
+    ys = Float64[0.0, 1.0, 2.0]
+    zs = Float64[sin(x) * cos(y) for x in xs, y in ys]
+    fap = WasmMakie.surface(xs, ys, zs)
+    WasmMakie.render!(fap, WasmMakie.WasmCtx())
+    return Int64(0)
+end
+
+function _drawn_text_pairs(r::RecordingCtx)
+    pairs = Tuple{String, Float64, Float64}[]
+    cur_size = 0.0
+    for c in r.commands
+        if c.op === :set_font
+            cur_size = c.fargs[1]
+        elseif c.op === :fill_text_str
+            push!(pairs, (c.sargs[1], c.fargs[2], cur_size))
+        end
+    end
+    return pairs
+end
+
+@testset "Wave 2A P0, compression & API parity regressions" begin
+    # P0-1: TickLabel.sup rendered cleanly in Axis, Colorbar, and Axis3 (zero '^' fallback)
+    @test count("const MINUS_SIGN", read(joinpath(dirname(@__DIR__), "src", "vendor", "tick_format.jl"), String)) == 1
+    fig_sup = Figure(size = (480, 320))
+    ax_sup = Axis(fig_sup[1, 1]; xticklabelrotation = pi / 6)
+    lines!(ax_sup, [0.0, 1.0e-9, 2.0e-9], [0.0, 1.0e-8, 2.0e-8])
+    Colorbar(fig_sup[1, 2]; colorrange = (0.0, 2.0e-9), ticklabelsize = 12.0)
+    ax3_sup = Axis3(fig_sup[1, 3])
+    lines!(ax3_sup, [0.0, 1.0e-9, 2.0e-9], [0.0, 1.0, 2.0], [0.0, 1.0e-9, 2.0e-9])
+    r_sup = RecordingCtx()
+    render!(fig_sup, r_sup)
+    tp = _drawn_text_pairs(r_sup)
+    @test !any(p -> occursin('^', p[1]), tp)
+    @test any(p -> p[1] == "−9" && isapprox(p[3], 0.7 * 14.0; atol = 0.05), tp) # Axis
+    @test any(p -> p[1] == "−9" && isapprox(p[3], 0.7 * 12.0; atol = 0.05), tp) # Colorbar
+    @test any(p -> p[1] == "−8" && isapprox(p[3], 0.7 * 14.0; atol = 0.05), tp) # Axis ytick
+
+    # P0-2: font family enum codes align with S.fonts (:sans=0, :dejavu=1, :mono=2, :serif=3)
+    @test WasmMakie.FONT_FAMILY_SANS == 0
+    @test WasmMakie.FONT_FAMILY_DEJAVU == 1
+    @test WasmMakie.FONT_FAMILY_MONO == 2
+    @test WasmMakie.FONT_FAMILY_SERIF == 3
+    @test theme_latexfonts().font_family == WasmMakie.FONT_FAMILY_SERIF
+    @test WasmMakie._font_family_code(:mono) == 2
+    glue = js_glue()
+    m_fonts = match(r"fonts:\s*\[([^\]]+)\]", glue)
+    @test m_fonts !== nothing
+    flist = split(m_fonts.captures[1], "',")
+    @test length(flist) == 4
+    @test occursin("WasmMakie Heros", flist[1])
+    @test occursin("DejaVu Sans", flist[2])
+    @test occursin("monospace", flist[3])
+    @test occursin("Computer Modern", flist[4])
+
+    # P0-3: docs/src/routes/stack/index.jl browser snippet fixes
+    stack_src = read(joinpath(dirname(@__DIR__), "docs", "src", "routes", "stack", "index.jl"), String)
+    @test !occursin("presenter.offscreen", stack_src)
+    @test occursin("presenter.target", stack_src)
+    @test occursin("canvas2d_setup_hidpi", stack_src)
+    @test occursin("canvas2d_load_fonts", stack_src)
+    @test occursin("dart:", stack_src) && occursin("io:", stack_src)
+
+    # P0-4a: contourf! non-uniform vector levels + NaN cells
+    fig_cf = Figure(size = (260, 200))
+    ax_cf = Axis(fig_cf[1, 1])
+    z_cf = [0.0 -0.5 0.5; NaN 0.8 1.2; -0.8 0.1 0.9]
+    cf_hm = contourf!(ax_cf, [0.0, 1.0, 2.0], [0.0, 1.0, 2.0], z_cf; levels = [-1.0, -0.2, 0.3, 1.0], upsample = 2)
+    @test any(isnan, cf_hm.values)
+    r_cf = RecordingCtx()
+    render!(fig_cf, r_cf)
+    @test any(c -> c.op === :draw_image_buf, r_cf.commands)
+
+    # P0-4b: PLOT_SEGMENTS dash pattern is scaled once by linewidth (not lw^2)
+    fig_seg = Figure(size = (240, 180))
+    ax_seg = Axis(fig_seg[1, 1]; limits = (0, 2, 0, 2))
+    linesegments!(ax_seg, [0.0, 1.0], [0.0, 1.0]; linestyle = :dash, linewidth = 3.0)
+    r_seg = RecordingCtx()
+    render!(fig_seg, r_seg)
+    dash_pushes = [c.fargs[1] for c in r_seg.commands if c.op === :dash_buf_push]
+    @test dash_pushes == [9.0, 3.0]
+
+    # P0-4c: render! transparent/translucent clearing + opaque fast-path
+    fig_tr = Figure(size = (120, 90), backgroundcolor = :transparent)
+    r_tr = RecordingCtx()
+    render!(fig_tr, r_tr)
+    @test r_tr.commands[1].op === :clear_rect
+    @test !any(c -> c.op === :fill_rect, r_tr.commands)
+    fig_semi = Figure(size = (120, 90), backgroundcolor = (:white, 0.5))
+    r_semi = RecordingCtx()
+    render!(fig_semi, r_semi)
+    @test r_semi.commands[1].op === :clear_rect
+    @test r_semi.commands[2].op === :set_fill_rgba && r_semi.commands[3].op === :fill_rect
+
+    # P0-4d: WilkinsonTicks(k) honors k_ideal
+    fig_wt = Figure(size = (300, 200))
+    ax_w5 = Axis(fig_wt[1, 1]; xticks = WilkinsonTicks(5), limits = (0, 10, 0, 1))
+    ax_w12 = Axis(fig_wt[1, 2]; xticks = WilkinsonTicks(12), limits = (0, 10, 0, 1))
+    @test length(WasmMakie.resolve_axis(ax_w12).xticks) > length(WasmMakie.resolve_axis(ax_w5).xticks)
+
+    # Tier 1: zero Base.Ryu in src/, edge ticks, compact LUTs & 9 new colormaps + loud errors
+    for (root, _, files) in walkdir(joinpath(dirname(@__DIR__), "src")), f in files
+        endswith(f, ".jl") || continue
+        @test !occursin("Base.Ryu.", read(joinpath(root, f), String))
+    end
+    @test WasmMakie.format_ticks_plain([0.05, 0.15]) == ["0.05", "0.15"]
+    @test WasmMakie.format_ticks_plain([0.05, 0.1]; minus_sign = true) == ["0.05", "0.10"]
+    @test eltype(WasmMakie.GLYPH_METRICS) === NTuple{5, Int16}
+    @test eltype(WasmMakie.VIRIDIS) === UInt32
+    vmid = sample_colormap(WasmMakie.to_colormap_spec(:viridis), 0.5)
+    for cm in (:Oranges, :Purples, :YlOrRd, :YlGnBu, :seismic, :bwr, :PiYG, :PRGn, :twilight)
+        c = sample_colormap(WasmMakie.to_colormap_spec(cm), 0.5)
+        @test c != vmid
+    end
+    @test_throws ErrorException WasmMakie.to_colormap_spec(:definitely_not_a_colormap)
+
+    # Tier 1: font bundle size, font_urls, LICENSES/MANIFEST compliance
+    default_faces_json = font_faces_json()
+    @test ncodeunits(default_faces_json) < 120_000
+    @test occursin("https://cdn.example.com/WasmMakieHeros-Regular.woff2", font_faces_json(; font_urls = "https://cdn.example.com"))
+    font_dict = Dict(
+        "WasmMakieHeros-Regular.woff2" => "https://custom/reg.woff2",
+        "WasmMakieHeros-Bold.woff2" => "https://custom/bold.woff2",
+        "WasmMakieHeros-Italic.woff2" => "https://custom/it.woff2",
+        "WasmMakieHeros-BoldItalic.woff2" => "https://custom/bi.woff2",
+    )
+    @test occursin("https://custom/reg.woff2", font_faces_json(; font_urls = font_dict))
+    @test_throws ErrorException font_faces_json(; font_urls = Dict("only_one" => "x"))
+    @test isfile(joinpath(WasmMakie.FONTS_DIR, "MANIFEST-wasmmakie-fonts.txt"))
+    lic = read(joinpath(WasmMakie.FONTS_DIR, "LICENSES.md"), String)
+    @test !occursin("Noto", lic) && !occursin("Fira", lic) && !occursin("Hack", lic) && !occursin("BlackChancery", lic)
+    @test occursin("WasmMakie Heros", lic) && occursin("DejaVu Sans", lic)
+
+    # Tier 1: html_snippet runtime & fonts dedup + data-therapy-rerun + Snapshot oracle regex + Chromium multi-snippet
+    f_dedup = Figure(size = (200, 140))
+    lines!(Axis(f_dedup[1, 1]), [0.0, 1.0], [0.0, 1.0]; color = :crimson)
+    s_head = html_snippet(f_dedup; id = "d1", fonts = true, runtime = true)
+    s_tail = html_snippet(f_dedup; id = "d2", fonts = false, runtime = false)
+    @test occursin("data-therapy-rerun=\"blocking\"", s_head)
+    @test occursin("data-therapy-rerun=\"blocking\"", s_tail)
+    @test !occursin("function canvas2d_imports", s_tail)
+    @test !occursin("data:font/", s_tail)
+    @test ncodeunits(s_tail) < 12_000
+    replay_re = r"replayCommands\((\[.*?\]), __canvas, canvas2d_imports"s
+    @test match(replay_re, s_head) !== nothing
+    @test match(replay_re, s_tail) !== nothing
+
+    # Tier 2: compile_figure(opt_level, exception_mode), irregular/log heatmap, multiline _text!, Axis3 miter, loud parser errors, surface/axis=(type=...), margin tuples, title/label colors, screen_to_data
+    bytes_oz = WasmMakie.compile_figure(_wave2a_opt_kernel, (); opt_level = :Oz, exception_mode = :values)
+    @test length(bytes_oz) > 100 && bytes_oz[1:4] == UInt8[0x00, 0x61, 0x73, 0x6D]
+
+    fig_hm_irr = Figure(size = (240, 180))
+    heatmap!(Axis(fig_hm_irr[1, 1]), [0.0, 0.2, 1.5, 4.0], [0.0, 1.0, 3.0], Float64[i + j for i in 1:3, j in 1:2])
+    r_hm_irr = RecordingCtx()
+    render!(fig_hm_irr, r_hm_irr)
+    @test !any(c -> c.op === :draw_image_buf, r_hm_irr.commands)
+    @test any(c -> c.op === :fill_nonzero, r_hm_irr.commands)
+
+    fig_hm_log = Figure(size = (240, 180))
+    heatmap!(Axis(fig_hm_log[1, 1]; xscale = log10), [1.0, 10.0, 100.0], [0.0, 1.0, 2.0], Float64[1 2; 3 4])
+    r_hm_log = RecordingCtx()
+    render!(fig_hm_log, r_hm_log)
+    @test !any(c -> c.op === :draw_image_buf, r_hm_log.commands)
+    @test any(c -> c.op === :fill_nonzero, r_hm_log.commands)
+
+    fig_ml = Figure(size = (240, 180))
+    text!(Axis(fig_ml[1, 1]; limits = (0, 2, 0, 2)), 1.0, 1.0, "Line A\nLine B\nLine C")
+    r_ml = RecordingCtx()
+    render!(fig_ml, r_ml)
+    ml_ys = [c.fargs[2] for c in r_ml.commands if c.op === :fill_text_str && startswith(c.sargs[1], "Line ")]
+    @test length(ml_ys) == 3 && ml_ys[1] < ml_ys[2] < ml_ys[3]
+
+    fig_a3_miter = Figure(size = (260, 200))
+    ax_a3m = Axis3(fig_a3_miter[1, 1])
+    lines!(ax_a3m, [0.0, 1.0, 2.0], [0.0, 1.0, 0.0], [0.0, 0.5, 1.0])
+    r_a3m = RecordingCtx()
+    render!(fig_a3_miter, r_a3m)
+    @test any(c -> c.op === :set_miter_limit && isapprox(c.fargs[1], 1.0 / sin(WasmMakie.THEME_MITER_LIMIT_ANGLE / 2.0); atol = 1.0e-6), r_a3m.commands)
+
+    @test_throws ErrorException Axis(Figure()[1, 1]; xticks = :invalid_ticks)
+    @test_throws ErrorException Axis(Figure()[1, 1]; aspect = :invalid_aspect)
+    @test_throws ErrorException Axis(Figure()[1, 1]; limits = (1, 2, 3))
+    @test_throws ErrorException Axis(Figure()[1, 1]; xautolimitmargin = (1, 2, 3))
+    @test_throws ErrorException Axis3(Figure()[1, 1]; aspect = :invalid_aspect)
+    @test_throws ErrorException Axis3(Figure()[1, 1]; limits = (1, 2))
+
+    xs_s = [0.0, 1.0, 2.0]
+    zs_s = [sin(x) * cos(y) for x in xs_s, y in xs_s]
+    fap_s3 = surface(xs_s, xs_s, zs_s)
+    @test fap_s3.axis isa Axis3
+    fap_s2 = surface(xs_s, xs_s, zs_s; axis = (type = Axis, title = "2D surface"))
+    @test fap_s2.axis isa Axis && fap_s2.axis.title == "2D surface"
+    fap_l3 = lines(xs_s, xs_s, xs_s; axis = (type = Axis3, title = "3D lines"))
+    @test fap_l3.axis isa Axis3 && fap_l3.axis.title == "3D lines"
+    @test length(WasmMakie.compile_figure(_wave2a_surf_kernel, ())) > 1000
+
+    ax_asym = Axis(Figure()[1, 1]; xautolimitmargin = (0.0, 0.25))
+    lines!(ax_asym, [0.0, 4.0], [0.0, 1.0])
+    xmin_a, xmax_a, _, _ = WasmMakie.final_limits(ax_asym)
+    @test xmin_a == 0.0 && xmax_a ≈ 5.0
+    ax3_asym = Axis3(Figure()[1, 1]; zautolimitmargin = (0.0, 0.5))
+    lines!(ax3_asym, [0.0, 1.0], [0.0, 1.0], [0.0, 2.0])
+    res3_asym = WasmMakie.resolve_axis3(ax3_asym)
+    @test res3_asym.zmin == 0.0 && res3_asym.zmax ≈ 3.0
+
+    fig_col = Figure(size = (300, 220))
+    Axis(
+        fig_col[1, 1];
+        title = "T",
+        subtitle = "S",
+        xlabel = "X",
+        ylabel = "Y",
+        titlecolor = :red,
+        subtitlecolor = :green,
+        xlabelcolor = :blue,
+        ylabelcolor = :orange,
+    )
+    r_col = RecordingCtx()
+    render!(fig_col, r_col)
+    fill_cols = NTuple{4, Float64}[]
+    for k in eachindex(r_col.commands)
+        if r_col.commands[k].op === :fill_text_str && r_col.commands[k].sargs[1] in ("T", "S", "X", "Y")
+            for j in (k - 1):-1:1
+                if r_col.commands[j].op === :set_fill_rgba
+                    fa = r_col.commands[j].fargs
+                    push!(fill_cols, (fa[1], fa[2], fa[3], fa[4]))
+                    break
+                end
+            end
+        end
+    end
+    @test (255.0, 0.0, 0.0, 1.0) in fill_cols
+    @test (0.0, 128.0, 0.0, 1.0) in fill_cols
+    @test (0.0, 0.0, 255.0, 1.0) in fill_cols
+    @test (255.0, 165.0, 0.0, 1.0) in fill_cols
+
+    fig_s2d = Figure(size = (400, 300))
+    ax_s2d = Axis(fig_s2d[1, 1]; limits = (1.0, 100.0, 0.0, 10.0), xscale = log10, yreversed = true)
+    t_s2d = WasmMakie._find_axis_transform(
+        0.0,
+        0.0,
+        fig_s2d.width,
+        fig_s2d.height,
+        fig_s2d.padding,
+        fig_s2d.layout,
+        fig_s2d.axes,
+        fig_s2d.axes3,
+        fig_s2d.colorbars,
+        fig_s2d.legends,
+        fig_s2d.labels,
+        fig_s2d.boxes,
+        fig_s2d.subgrids,
+        ax_s2d,
+    )[2]
+    px_test = WasmMakie.px_x(t_s2d, 10.0)
+    py_test = WasmMakie.px_y(t_s2d, 3.5)
+    dx_back, dy_back = screen_to_data(fig_s2d, ax_s2d, px_test, py_test)
+    @test dx_back ≈ 10.0 && dy_back ≈ 3.5
 end
 

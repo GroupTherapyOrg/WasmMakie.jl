@@ -29,16 +29,58 @@
     cy::Float64,
 ) = (cx - ax) * (by - ay) - (cy - ay) * (bx - ax)
 
+@inline _mesh_read_rgba(pix::Vector{NTuple{4, Float64}}, k::Int64) = pix[k]
+
+@inline function _mesh_read_rgba(pix::Vector{UInt32}, k::Int64)::NTuple{4, Float64}
+    p = pix[k]
+    inv255 = 1.0 / 255.0
+    return (
+        Float64((p >> 16) & UInt32(0xff)) * inv255,
+        Float64((p >> 8) & UInt32(0xff)) * inv255,
+        Float64(p & UInt32(0xff)) * inv255,
+        Float64((p >> 24) & UInt32(0xff)) * inv255,
+    )
+end
+
+@inline function _mesh_write_rgba!(
+    pix::Vector{NTuple{4, Float64}},
+    k::Int64,
+    r::Float64,
+    g::Float64,
+    b::Float64,
+    a::Float64,
+)
+    pix[k] = (r, g, b, a)
+    return nothing
+end
+
+@inline function _mesh_write_rgba!(
+    pix::Vector{UInt32},
+    k::Int64,
+    r::Float64,
+    g::Float64,
+    b::Float64,
+    a::Float64,
+)
+    ri = UInt32(clamp(round(Int64, 255.0 * r), 0, 255))
+    gi = UInt32(clamp(round(Int64, 255.0 * g), 0, 255))
+    bi = UInt32(clamp(round(Int64, 255.0 * b), 0, 255))
+    ai = UInt32(clamp(round(Int64, 255.0 * a), 0, 255))
+    pix[k] = (ai << 24) | (ri << 16) | (gi << 8) | bi
+    return nothing
+end
+
 """
     rasterize_mesh!(pix, depth, w, h, fx, fy, fz, fr, fg, fb, fa, faces)
 
 Gouraud-rasterize triangles into the RGBA buffer `pix` (row-major flat,
 index = x + (y−1)·w) with depth buffer `depth`. Vertex positions are PIXEL
 coords (fx/fy), `fz` the per-vertex depth (smaller = nearer, jl_rasterizer's
-`<=` test), `faces` flat vertex-index triples (1-based).
+`<=` test), `faces` flat vertex-index triples (1-based). Supports both
+`Vector{NTuple{4,Float64}}` and compact packed `0xAARRGGBB` `Vector{UInt32}`.
 """
 function rasterize_mesh!(
-    pix::Vector{NTuple{4, Float64}},
+    pix::Vector{P},
     depthbuf::Vector{Float64},
     w::Int64,
     h::Int64,
@@ -50,7 +92,7 @@ function rasterize_mesh!(
     fb::Vector{Float64},
     fa::Vector{Float64},
     faces::Vector{Int64},
-)
+) where {P <: Union{NTuple{4, Float64}, UInt32}}
     nfaces = div(length(faces), 3)
     for fi in 1:nfaces
         i1 = faces[3 * fi - 2]
@@ -128,16 +170,18 @@ function rasterize_mesh!(
                 # different-color fragments are distinct surfaces meeting in
                 # one mesh (e.g. overlapping arrows) — correct source-over
                 # in painter's order, like Cairo's successive patches.
-                dst = pix[k]
+                dst = _mesh_read_rgba(pix, k)
                 if abs(sr - dst[1]) < 0.004 &&
                         abs(sg - dst[2]) < 0.004 &&
                         abs(sb - dst[3]) < 0.004
-                    sa > dst[4] && (pix[k] = (sr, sg, sb, sa))
+                    sa > dst[4] && _mesh_write_rgba!(pix, k, sr, sg, sb, sa)
                 else
                     da = dst[4]
                     outa = sa + da * (1.0 - sa)
                     if outa > 0.0
-                        pix[k] = (
+                        _mesh_write_rgba!(
+                            pix,
+                            k,
                             (sa * sr + da * dst[1] * (1.0 - sa)) / outa,
                             (sa * sg + da * dst[2] * (1.0 - sa)) / outa,
                             (sa * sb + da * dst[3] * (1.0 - sa)) / outa,
@@ -188,10 +232,10 @@ function draw_mesh!(
         draw_mesh_solid!(ctx, fx, fy, faces, x, y, fr[1], fg[1], fb[1], fa[1])
         return nothing
     end
-    pix = Vector{NTuple{4, Float64}}(undef, w * h)
+    pix = Vector{UInt32}(undef, w * h)
     depthbuf = Vector{Float64}(undef, w * h)
     for k in 1:(w * h)
-        pix[k] = (0.0, 0.0, 0.0, 0.0)
+        pix[k] = UInt32(0)
         depthbuf[k] = Inf
     end
     rasterize_mesh!(pix, depthbuf, w, h, fx, fy, fz, fr, fg, fb, fa, faces)

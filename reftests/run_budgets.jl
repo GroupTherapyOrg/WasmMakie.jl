@@ -56,6 +56,7 @@ stream_equal = norm(WasmMakie.to_json(r)) == norm(wasm_json)
 stream_equal || (println("BUDGET-MISS: optimized module stream != host stream"); exit(1))
 
 # ── 3. redraw latency in node (optimized module, no-op imports) ────────────
+f64_op_names = join(["'" * s.name * "'" for s in WasmMakie.import_specs() if s.ret === :F64], ", ")
 bench_js = joinpath(dir, "bench.js")
 write(bench_js, """
 const fs = require('fs');
@@ -67,8 +68,9 @@ const dart = {
   stringFromCharCodeArray: () => '',
 };
 const io = new Proxy({}, { get: () => () => 0 });
+const f64Ops = new Set([$(f64_op_names)]);
 WebAssembly.instantiate(fs.readFileSync(process.argv[2]),
-    {canvas2d: new Proxy({}, {get: () => () => 0}), dart, io, Math: {pow: Math.pow}},
+    {canvas2d: new Proxy({}, {get: (_, k) => () => f64Ops.has(k) ? 0 : 0n}), dart, io, Math: {pow: Math.pow}},
     {builtins: ['js-string']}).then(m => {
   const k = m.instance.exports.k13_grid_2x2;
   for (let i = 0; i < 20; i++) k();                 // warmup/JIT

@@ -6,7 +6,9 @@
 
 function _tightlimits!(ax::Axis)
     ax.xautolimitmargin = 0.0
+    ax.xautolimitmargin_hi = NaN
     ax.yautolimitmargin = 0.0
+    ax.yautolimitmargin_hi = NaN
     return nothing
 end
 
@@ -1806,11 +1808,21 @@ function contourf!(
     yv = _f64vec(ys)
     zv = _f64vec(z)
     zmin, zmax = _extrema_finite(zv)
-    cmin = isnan(Float64(colorrange[1])) ? zmin : Float64(colorrange[1])
-    cmax = isnan(Float64(colorrange[2])) ? zmax : Float64(colorrange[2])
-    nb = levels isa AbstractVector{<:Real} ?
-        Int64(max(1, length(levels) - 1)) :
-        Int64(levels)
+    has_levels_vec = levels isa AbstractVector{<:Real}
+    lv = has_levels_vec ? sort(_f64vec(levels)) : Float64[]
+    if has_levels_vec
+        length(lv) >= 2 ||
+            error("WasmMakie: contourf levels vector must have at least 2 thresholds")
+        cmin = isnan(Float64(colorrange[1])) ? lv[1] : Float64(colorrange[1])
+        cmax = isnan(Float64(colorrange[2])) ? lv[end] : Float64(colorrange[2])
+    else
+        Int64(levels) >= 1 || error("WasmMakie: contourf levels must be >= 1")
+        fmin = isfinite(zmin) ? zmin : 0.0
+        fmax = isfinite(zmax) ? zmax : 0.0
+        cmin = isnan(Float64(colorrange[1])) ? fmin : Float64(colorrange[1])
+        cmax = isnan(Float64(colorrange[2])) ? fmax : Float64(colorrange[2])
+    end
+    nb = has_levels_vec ? Int64(length(lv) - 1) : Int64(levels)
     bw = (cmax - cmin) / Float64(nb)
     u = Int64(upsample)
     fx = (nx - 1) * u + 1
@@ -1834,10 +1846,34 @@ function contourf!(
                 tx * (1.0 - ty) * v10 +
                 (1.0 - tx) * ty * v01 +
                 tx * ty * v11
-            band = bw == 0.0 ? Int64(0) : Int64(floor((v - cmin) / bw))
-            band < 0 && (band = Int64(0))
-            band >= nb && (band = nb - Int64(1))
-            fine[i + (j - 1) * fx] = cmin + (Float64(band) + 0.5) * bw
+            if !isfinite(v)
+                fine[i + (j - 1) * fx] = NaN
+            elseif has_levels_vec
+                if v < lv[1] || v > lv[end]
+                    fine[i + (j - 1) * fx] = NaN
+                elseif v == lv[end]
+                    fine[i + (j - 1) * fx] = 0.5 * (lv[nb] + lv[nb + 1])
+                else
+                    lo = Int64(1)
+                    hi = nb
+                    while lo < hi
+                        mid = (lo + hi + Int64(1)) >> 1
+                        if v >= lv[mid]
+                            lo = mid
+                        else
+                            hi = mid - Int64(1)
+                        end
+                    end
+                    fine[i + (j - 1) * fx] = 0.5 * (lv[lo] + lv[lo + 1])
+                end
+            elseif bw == 0.0
+                fine[i + (j - 1) * fx] = cmin
+            else
+                band = Int64(floor((v - cmin) / bw))
+                band < 0 && (band = Int64(0))
+                band >= nb && (band = nb - Int64(1))
+                fine[i + (j - 1) * fx] = cmin + (Float64(band) + 0.5) * bw
+            end
         end
     end
     fxs = Vector{Float64}(undef, fx)

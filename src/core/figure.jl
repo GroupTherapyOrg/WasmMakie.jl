@@ -85,6 +85,7 @@ const TICKS_AUTO = Int64(0)
 const TICKS_LINEAR = Int64(1)
 const TICKS_VALUES = Int64(2)
 const TICKS_VALUES_LABELS = Int64(3)
+const TICKS_WILKINSON = Int64(4)
 
 function _parse_ticks(spec)::Tuple{Int64, Int64, Vector{Float64}, Vector{String}}
     if spec === nothing
@@ -92,7 +93,7 @@ function _parse_ticks(spec)::Tuple{Int64, Int64, Vector{Float64}, Vector{String}
     elseif spec isa LinearTicks
         return (TICKS_LINEAR, spec.n_ideal, Float64[], String[])
     elseif spec isa WilkinsonTicks
-        return (TICKS_AUTO, spec.k_ideal, Float64[], String[])
+        return (TICKS_WILKINSON, spec.k_ideal, Float64[], String[])
     elseif spec isa AbstractVector{<:Real}
         return (TICKS_VALUES, Int64(length(spec)), _f64vec(spec), String[])
     elseif spec isa Tuple && length(spec) == 2 && spec[1] isa AbstractVector{<:Real}
@@ -100,14 +101,14 @@ function _parse_ticks(spec)::Tuple{Int64, Int64, Vector{Float64}, Vector{String}
         labs = String[String(s) for s in spec[2]]
         return (TICKS_VALUES_LABELS, Int64(length(pos)), pos, labs)
     end
-    return (TICKS_AUTO, Int64(5), Float64[], String[])
+    error("WasmMakie: unsupported ticks specification $(typeof(spec))")
 end
 
 function _parse_minorticks(spec)::Int64
     spec === nothing && return Int64(2)
     spec isa IntervalsBetween && return spec.n
     spec isa Integer && return Int64(spec)
-    return Int64(2)
+    error("WasmMakie: unsupported minorticks specification $(typeof(spec))")
 end
 
 function _parse_aspect(spec)::Tuple{Int64, Float64}
@@ -115,7 +116,7 @@ function _parse_aspect(spec)::Tuple{Int64, Float64}
     spec isa DataAspect && return (ASPECT_DATA, 1.0)
     spec isa AxisAspect && return (ASPECT_AXIS, spec.aspect)
     spec isa Real && return (ASPECT_AXIS, Float64(spec))
-    return (ASPECT_FREE, 1.0)
+    error("WasmMakie: unsupported aspect specification $(typeof(spec))")
 end
 
 function _parse_limits_kw(lims)::NTuple{4, Float64}
@@ -125,15 +126,27 @@ function _parse_limits_kw(lims)::NTuple{4, Float64}
     elseif lims isa Tuple && length(lims) == 2
         x = lims[1]
         y = lims[2]
+        (x === nothing || (x isa Tuple && length(x) == 2)) ||
+            error("WasmMakie: unsupported x limits tuple in limits = $lims")
+        (y === nothing || (y isa Tuple && length(y) == 2)) ||
+            error("WasmMakie: unsupported y limits tuple in limits = $lims")
         x1, x2 = x === nothing ? (NaN, NaN) : (_lim_f64(x[1]), _lim_f64(x[2]))
         y1, y2 = y === nothing ? (NaN, NaN) : (_lim_f64(y[1]), _lim_f64(y[2]))
         return (x1, x2, y1, y2)
     end
-    return (NaN, NaN, NaN, NaN)
+    error("WasmMakie: unsupported Axis limits specification: $lims")
 end
 
 _lim_f64(::Nothing) = NaN
 _lim_f64(x::Real) = Float64(x)
+
+function _parse_margin_pair(m)::Tuple{Float64, Float64}
+    m isa Real && return (Float64(m), NaN)
+    if m isa Tuple && length(m) == 2 && m[1] isa Real && m[2] isa Real
+        return (Float64(m[1]), Float64(m[2]))
+    end
+    error("WasmMakie: unsupported autolimitmargin specification (expected Real or 2-tuple)")
+end
 
 # ── Axis ─────────────────────────────────────────────────────────────────────
 const _LINK_GROUP_COUNTER = Ref{Int64}(0)
@@ -186,9 +199,11 @@ mutable struct Axis
     rightspinevisible::Bool
     topspinevisible::Bool
     bottomspinevisible::Bool
-    # autolimit margins
+    # autolimit margins (NaN *_hi means symmetric copy of lo margin)
     xautolimitmargin::Float64
+    xautolimitmargin_hi::Float64
     yautolimitmargin::Float64
+    yautolimitmargin_hi::Float64
     # scales, aspect, reversal, rotation
     xscale::Int64
     yscale::Int64
@@ -210,6 +225,10 @@ mutable struct Axis
     # styling (theme-inherited, per-axis overridable)
     backgroundcolor::NTuple{4, Float64}
     textcolor::NTuple{4, Float64}
+    titlecolor::NTuple{4, Float64}
+    subtitlecolor::NTuple{4, Float64}
+    xlabelcolor::NTuple{4, Float64}
+    ylabelcolor::NTuple{4, Float64}
     font_family::Int64
     xticklabelsize::Float64
     yticklabelsize::Float64
@@ -310,10 +329,14 @@ function _build_axis(
     yreversed::Bool = false,
     xticklabelrotation::Real = 0.0,
     yticklabelrotation::Real = 0.0,
-    xautolimitmargin::Real = 0.05,
-    yautolimitmargin::Real = 0.05,
+    xautolimitmargin = 0.05,
+    yautolimitmargin = 0.05,
     backgroundcolor = th.axis_backgroundcolor,
     textcolor = th.textcolor,
+    titlecolor = nothing,
+    subtitlecolor = nothing,
+    xlabelcolor = nothing,
+    ylabelcolor = nothing,
     xticklabelsize::Real = th.fontsize,
     yticklabelsize::Real = th.fontsize,
     xticklabelcolor = th.xticklabelcolor,
@@ -341,6 +364,9 @@ function _build_axis(
     amode, aval = _parse_aspect(aspect)
     xtm, xtn, xtp, xtl = _parse_ticks(xticks)
     ytm, ytn, ytp, ytl = _parse_ticks(yticks)
+    xmg_lo, xmg_hi = _parse_margin_pair(xautolimitmargin)
+    ymg_lo, ymg_hi = _parse_margin_pair(yautolimitmargin)
+    tc = _color(textcolor)
     spc = _color(spinecolor)
     lsc = leftspinecolor === nothing ? spc : _color(leftspinecolor)
     rsc = rightspinecolor === nothing ? spc : _color(rightspinecolor)
@@ -386,8 +412,10 @@ function _build_axis(
         rightspinevisible,
         topspinevisible,
         bottomspinevisible,
-        Float64(xautolimitmargin),
-        Float64(yautolimitmargin),
+        xmg_lo,
+        xmg_hi,
+        ymg_lo,
+        ymg_hi,
         _scale_code(xscale),
         _scale_code(yscale),
         amode,
@@ -405,7 +433,11 @@ function _build_axis(
         ytp,
         ytl,
         _color(backgroundcolor),
-        _color(textcolor),
+        tc,
+        titlecolor === nothing ? tc : _color(titlecolor),
+        subtitlecolor === nothing ? tc : _color(subtitlecolor),
+        xlabelcolor === nothing ? tc : _color(xlabelcolor),
+        ylabelcolor === nothing ? tc : _color(ylabelcolor),
         th.font_family,
         Float64(xticklabelsize),
         Float64(yticklabelsize),

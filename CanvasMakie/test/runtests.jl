@@ -40,8 +40,9 @@ end
     @test length(cmap) == length(WasmMakie.VIRIDIS)
     for (i, c) in enumerate(cmap)
         want = (Float64(ColorTypes.red(c)), Float64(ColorTypes.green(c)),
-                Float64(ColorTypes.blue(c)), Float64(ColorTypes.alpha(c)))
-        @test all(abs.(WasmMakie.VIRIDIS[i] .- want) .< 1e-9)
+                Float64(ColorTypes.blue(c)), 1.0)
+        got = (WasmMakie._unpack_rgb(WasmMakie.VIRIDIS[i])..., 1.0)
+        @test all(abs.(got .- want) .< (1.0 / 255.0 + 1.0e-12))
     end
 end
 

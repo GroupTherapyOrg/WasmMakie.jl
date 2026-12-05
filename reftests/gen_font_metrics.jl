@@ -15,10 +15,10 @@ const FONTS_DIR = joinpath(dirname(@__DIR__), "assets", "fonts")
 const OUT = joinpath(dirname(@__DIR__), "src", "vendor", "font_metrics.jl")
 
 const FACES = [
-    ("TeXGyreHerosMakie-Regular.otf", "TGH Regular (fam 0, w<700, upright)"),
-    ("TeXGyreHerosMakie-Bold.otf", "TGH Bold (fam 0, w≥700, upright)"),
-    ("TeXGyreHerosMakie-Italic.otf", "TGH Italic (fam 0, w<700, italic)"),
-    ("TeXGyreHerosMakie-BoldItalic.otf", "TGH BoldItalic (fam 0, w≥700, italic)"),
+    ("WasmMakieHeros-Regular.woff2", "WasmMakie Heros Regular (fam 0, w<700, upright)"),
+    ("WasmMakieHeros-Bold.woff2", "WasmMakie Heros Bold (fam 0, w≥700, upright)"),
+    ("WasmMakieHeros-Italic.woff2", "WasmMakie Heros Italic (fam 0, w<700, italic)"),
+    ("WasmMakieHeros-BoldItalic.woff2", "WasmMakie Heros BoldItalic (fam 0, w≥700, italic)"),
     ("DejaVuSans.ttf", "DejaVu Sans (fam 1)"),
 ]
 
@@ -48,27 +48,37 @@ const METRIC_NCPS = Int64($(length(CPS)))
 # face-level metrics
 println(io, "const FACE_METRICS = NTuple{3,Float64}[")
 glyph_rows = Vector{String}[]
-for (file, desc) in FACES
-    ft = FTFont(joinpath(FONTS_DIR, file))
-    fa = Float64(FreeTypeAbstraction.ascender(ft))
-    fd = -Float64(FreeTypeAbstraction.descender(ft))   # store positive
-    fh = Float64(ft.height / ft.units_per_EM)
-    println(io, "    ($fa, $fd, $fh),  # $desc")
-    rows = String[]
-    for cp in CPS
-        ext = FreeTypeAbstraction.get_extent(ft, Char(cp))
-        ha = Float64(FreeTypeAbstraction.hadvance(ext))
-        l = Float64(FreeTypeAbstraction.leftinkbound(ext))
-        r = Float64(FreeTypeAbstraction.rightinkbound(ext))
-        t = Float64(FreeTypeAbstraction.topinkbound(ext))
-        b = Float64(FreeTypeAbstraction.bottominkbound(ext))
-        push!(rows, "    ($ha, $t, $(-b), $(-l), $r),")
+mktempdir() do tmp_fonts
+    for (file, desc) in FACES
+        src_path = joinpath(FONTS_DIR, file)
+        ft_path = if endswith(file, ".woff2")
+            out_otf = joinpath(tmp_fonts, replace(file, ".woff2" => ".otf"))
+            run(`python3 -c "from fontTools.ttLib import TTFont; f = TTFont('$(src_path)'); f.flavor = None; f.save('$(out_otf)')"`)
+            out_otf
+        else
+            src_path
+        end
+        ft = FTFont(ft_path)
+        fa = Float64(FreeTypeAbstraction.ascender(ft))
+        fd = -Float64(FreeTypeAbstraction.descender(ft))   # store positive
+        fh = Float64(ft.height / ft.units_per_EM)
+        println(io, "    ($fa, $fd, $fh),  # $desc")
+        rows = String[]
+        for cp in CPS
+            ext = FreeTypeAbstraction.get_extent(ft, Char(cp))
+            ha = round(Int16, Float64(FreeTypeAbstraction.hadvance(ext)) * 10000.0)
+            l = round(Int16, Float64(FreeTypeAbstraction.leftinkbound(ext)) * 10000.0)
+            r = round(Int16, Float64(FreeTypeAbstraction.rightinkbound(ext)) * 10000.0)
+            t = round(Int16, Float64(FreeTypeAbstraction.topinkbound(ext)) * 10000.0)
+            b = round(Int16, Float64(FreeTypeAbstraction.bottominkbound(ext)) * 10000.0)
+            push!(rows, "    (Int16($ha), Int16($t), Int16($(-b)), Int16($(-l)), Int16($r)),")
+        end
+        push!(glyph_rows, rows)
     end
-    push!(glyph_rows, rows)
 end
 println(io, "]")
 println(io)
-println(io, "const GLYPH_METRICS = NTuple{5,Float64}[")
+println(io, "const GLYPH_METRICS = NTuple{5,Int16}[")
 for (fi, rows) in enumerate(glyph_rows)
     println(io, "    # face $fi: $(FACES[fi][2])")
     for row in rows
@@ -113,15 +123,19 @@ function glyph_extent!(::TableExtents, ctx, cp::Int64, fam::Int64,
     ci = _metric_cp_index(cp)
     g = GLYPH_METRICS[(fi - 1) * METRIC_NCPS + ci]
     f = FACE_METRICS[fi]
-    return GlyphExtent(g[1], g[2], g[3], g[4], g[5], f[1], f[2], f[3])
+    s = 1.0e-4
+    return GlyphExtent(
+        Float64(g[1]) * s,
+        Float64(g[2]) * s,
+        Float64(g[3]) * s,
+        Float64(g[4]) * s,
+        Float64(g[5]) * s,
+        f[1],
+        f[2],
+        f[3],
+    )
 end
 """)
 
 write(OUT, String(take!(io)))
 println("wrote ", OUT)
-
-# sanity prints
-ft = FTFont(joinpath(FONTS_DIR, "TeXGyreHerosMakie-Regular.otf"))
-println("TGH M advance/em: ", FreeTypeAbstraction.hadvance(FreeTypeAbstraction.get_extent(ft, 'M')))
-println("TGH ascender: ", FreeTypeAbstraction.ascender(ft), " descender: ", FreeTypeAbstraction.descender(ft),
-        " height/upem: ", ft.height / ft.units_per_EM)

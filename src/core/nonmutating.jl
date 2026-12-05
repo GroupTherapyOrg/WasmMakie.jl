@@ -22,6 +22,7 @@ const _NONMUTATING_PLOTS = (
     (:poly, :poly!),
     (:mesh, :mesh!),
     (:surface, :surface!),
+    (:wireframe, :wireframe!),
     (:meshscatter, :meshscatter!),
     (:heatmap, :heatmap!),
     (:image, :image!),
@@ -45,7 +46,19 @@ const _NONMUTATING_PLOTS = (
     (:pie, :pie!),
 )
 
+function _build_nonmutating_axis(gp::GridPosition, default_axis, axis::NamedTuple)
+    if haskey(axis, :type)
+        atype = axis.type
+        stripped = NamedTuple{filter(k -> k !== :type, keys(axis))}(axis)
+        return atype(gp; stripped...)
+    end
+    return default_axis(gp; axis...)
+end
+
+const _AXIS3_DEFAULT_PLOTS = (:surface, :wireframe)
+
 for (fn, fn!) in _NONMUTATING_PLOTS
+    default_ax = fn in _AXIS3_DEFAULT_PLOTS ? Axis3 : Axis
     @eval begin
         @inline function $fn(
             gp::GridPosition,
@@ -53,7 +66,7 @@ for (fn, fn!) in _NONMUTATING_PLOTS
             axis::NamedTuple = NamedTuple(),
             kwargs...,
         ) where {N}
-            ax = Axis(gp; axis...)
+            ax = _build_nonmutating_axis(gp, $default_ax, axis)
             plt = $fn!(ax, args...; kwargs...)
             return AxisPlot(ax, plt)
         end
@@ -64,7 +77,7 @@ for (fn, fn!) in _NONMUTATING_PLOTS
             kwargs...,
         ) where {N}
             fig = Figure(; figure...)
-            ax = Axis(fig[1, 1]; axis...)
+            ax = _build_nonmutating_axis(fig[1, 1], $default_ax, axis)
             plt = $fn!(ax, args...; kwargs...)
             return FigureAxisPlot(fig, ax, plt)
         end

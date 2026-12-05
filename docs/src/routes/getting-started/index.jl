@@ -30,7 +30,7 @@ lines!(ax, xs, ys; linewidth = 2.2)
 # Save a standalone HTML page
 save("plot.html", fig)
 
-# Or generate an embeddable HTML fragment (set fonts = false after the first plot on a page)
+# Or generate an embeddable HTML fragment (set fonts = false, runtime = false after the first plot on a page)
 snippet = html_snippet(fig; hidpi = true)"""
 
     axis3_code = """using WasmMakie
@@ -470,7 +470,7 @@ end"""
                                 c("Cycled"),
                                 ", hex and CSS color names, ",
                                 c("(color, alpha)"),
-                                ", 25 built-in colormaps (",
+                                ", 34 built-in colormaps (",
                                 c(":viridis"),
                                 ", ",
                                 c(":plasma"),

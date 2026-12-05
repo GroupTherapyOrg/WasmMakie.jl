@@ -6,6 +6,28 @@
 # The fast path blits via the buffered-image protocol; orientation is handled
 # by the (possibly negative) w/h scale, mirroring Cairo's negative-scale blit.
 
+@inline function _push_img_pixel!(ctx, p::NTuple{4, Float64})
+    img_buf_push_rgba(
+        ctx,
+        round(Int64, 255.0 * p[1]),
+        round(Int64, 255.0 * p[2]),
+        round(Int64, 255.0 * p[3]),
+        round(Int64, 255.0 * p[4]),
+    )
+    return nothing
+end
+
+@inline function _push_img_pixel!(ctx, p::UInt32)
+    img_buf_push_rgba(
+        ctx,
+        Int64((p >> 16) & UInt32(0xff)),
+        Int64((p >> 8) & UInt32(0xff)),
+        Int64(p & UInt32(0xff)),
+        Int64((p >> 24) & UInt32(0xff)),
+    )
+    return nothing
+end
+
 """
     draw_image_scaled!(ctx, pixels, ni, nj, x, y, w, h, interpolate)
 
@@ -15,7 +37,7 @@ blit exactly like CairoMakie's negative Cairo scale.
 """
 function draw_image_scaled!(
     ctx,
-    pixels::Vector{NTuple{4, Float64}},
+    pixels::Vector{P},
     ni::Int64,
     nj::Int64,
     x::Float64,
@@ -23,7 +45,7 @@ function draw_image_scaled!(
     w::Float64,
     h::Float64,
     interpolate::Bool,
-)
+) where {P <: Union{NTuple{4, Float64}, UInt32}}
     if interpolate
         # EXTEND_PAD equivalent (the Cairo fast path clips the pattern to the
         # exact rect with pattern_set_extend(PAD)): pad the buffer with a
@@ -34,14 +56,7 @@ function draw_image_scaled!(
         for j in 0:(nj + 1)
             base = (clamp(j, 1, nj) - 1) * ni
             for i in 0:(ni + 1)
-                r, g, b, a = pixels[base + clamp(i, 1, ni)]
-                img_buf_push_rgba(
-                    ctx,
-                    round(Int64, 255.0 * r),
-                    round(Int64, 255.0 * g),
-                    round(Int64, 255.0 * b),
-                    round(Int64, 255.0 * a),
-                )
+                _push_img_pixel!(ctx, pixels[base + clamp(i, 1, ni)])
             end
         end
         set_image_smoothing(ctx, Int64(1))
@@ -59,14 +74,7 @@ function draw_image_scaled!(
     for j in 1:nj
         base = (j - 1) * ni
         for i in 1:ni
-            r, g, b, a = pixels[base + i]
-            img_buf_push_rgba(
-                ctx,
-                round(Int64, 255.0 * r),
-                round(Int64, 255.0 * g),
-                round(Int64, 255.0 * b),
-                round(Int64, 255.0 * a),
-            )
+            _push_img_pixel!(ctx, pixels[base + i])
         end
     end
     set_image_smoothing(ctx, Int64(0))

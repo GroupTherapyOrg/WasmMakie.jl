@@ -63,6 +63,13 @@ jobs:
         working-directory: WasmMakie.jl
         run: julia --project=test -e 'import Pkg; Pkg.instantiate()'
 
+      - name: Install Playwright Chromium (Linux 1.12)
+        if: runner.os == 'Linux' && matrix.version == '1.12'
+        working-directory: WasmMakie.jl
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
       # C-002 runs in its own process: inside the full suite, the parent-side
       # subprocess IO trips a heap-state-dependent Julia 1.12 GC segfault
       # (deterministic on the Linux runners) — a fresh process never
@@ -71,9 +78,9 @@ jobs:
         working-directory: WasmMakie.jl
         run: julia --project=test test/c002_parity.jl
 
-      - name: Run tests (with one flake retry)
+      - name: Run tests
         working-directory: WasmMakie.jl
         env:
           WASMMAKIE_SKIP_C002: '1'
-        run: |
-          julia --project=test test/runtests.jl || julia --project=test test/runtests.jl
+          WASMMAKIE_REQUIRE_BROWSER: ${{ (runner.os == 'Linux' && matrix.version == '1.12') && '1' || '' }}
+        run: julia --project=test test/runtests.jl

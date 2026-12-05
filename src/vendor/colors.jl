@@ -25,9 +25,34 @@ function interpolated_getindex(cmap::Vector{NTuple{4, Float64}}, i01::Float64)
     )
 end
 
+@inline function _unpack_rgb(hex::UInt32)::NTuple{3, Float64}
+    r = Float64((hex >> 16) & UInt32(0xff)) / 255.0
+    g = Float64((hex >> 8) & UInt32(0xff)) / 255.0
+    b = Float64(hex & UInt32(0xff)) / 255.0
+    return (r, g, b)
+end
+
+function interpolated_getindex(cmap::Vector{UInt32}, i01::Float64)
+    isfinite(i01) ||
+        error("Looking up a non-finite or NaN value in a colormap is undefined.")
+    i1len = (i01 * (length(cmap) - 1)) + 1
+    down = floor(Int, i1len)
+    up = ceil(Int, i1len)
+    d = _unpack_rgb(cmap[down])
+    down == up && return (d[1], d[2], d[3], 1.0)
+    w = i1len - down
+    u = _unpack_rgb(cmap[up])
+    return (
+        d[1] * (1.0 - w) + u[1] * w,
+        d[2] * (1.0 - w) + u[2] * w,
+        d[3] * (1.0 - w) + u[3] * w,
+        1.0,
+    )
+end
+
 "Range-normalized variant: clamps `(value - cmin)/(cmax - cmin)` into [0,1]."
 function interpolated_getindex(
-    cmap::Vector{NTuple{4, Float64}},
+    cmap::Union{Vector{NTuple{4, Float64}}, Vector{UInt32}},
     value::Float64,
     cmin::Float64,
     cmax::Float64,

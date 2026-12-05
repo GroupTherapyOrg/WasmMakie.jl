@@ -26,6 +26,15 @@ const CMAP_REDS = Int64(21)
 const CMAP_GREENS = Int64(22)
 const CMAP_ROMA = Int64(23)
 const CMAP_VIK = Int64(24)
+const CMAP_ORANGES = Int64(25)
+const CMAP_PURPLES = Int64(26)
+const CMAP_YLORRD = Int64(27)
+const CMAP_YLGNBU = Int64(28)
+const CMAP_SEISMIC = Int64(29)
+const CMAP_BWR = Int64(30)
+const CMAP_PIYG = Int64(31)
+const CMAP_PRGN = Int64(32)
+const CMAP_TWILIGHT = Int64(33)
 
 const _LUT_PLASMA = UInt32[
     0x000d0887,
@@ -639,11 +648,52 @@ const _LUT_VIK = UInt32[
     0x00660a07,
     0x00590008,
 ]
+const _LUT_ORANGES = UInt32[
+    0x00fff5eb, 0x00fee6ce, 0x00fdd0a2, 0x00fdae6b, 0x00fd8d3c, 0x00f16913, 0x00d94801, 0x00a63603, 0x007f2704,
+]
+const _LUT_PURPLES = UInt32[
+    0x00fcfbfd, 0x00efedf5, 0x00dadaeb, 0x00bcbddc, 0x009e9ac8, 0x00807dba, 0x006a51a3, 0x0054278f, 0x003f007d,
+]
+const _LUT_YLORRD = UInt32[
+    0x00ffffcc, 0x00ffeda0, 0x00fed976, 0x00feb24c, 0x00fd8d3c, 0x00fc4e2a, 0x00e31a1c, 0x00b10026,
+]
+const _LUT_YLGNBU = UInt32[
+    0x00ffffd9, 0x00edf8b1, 0x00c7e9b4, 0x007fcdbb, 0x0041b6c4, 0x001d91c0, 0x00225ea8, 0x00253494, 0x00081d58,
+]
+const _LUT_SEISMIC = UInt32[
+    0x0000004d, 0x00000062, 0x00000077, 0x0000008d, 0x000000a9, 0x000000bf, 0x000000d4, 0x000000ea,
+    0x000000ff, 0x001f1fff, 0x003d3dff, 0x005c5cff, 0x007a7aff, 0x00a3a3ff, 0x00c2c2ff, 0x00e0e0ff,
+    0x00ffffff, 0x00ffe0e0, 0x00ffc2c2, 0x00ffa3a3, 0x00ff7a7a, 0x00ff5c5c, 0x00ff3d3d, 0x00ff1f1f,
+    0x00ff0000, 0x00f00000, 0x00e00000, 0x00d10000, 0x00c20000, 0x00ad0000, 0x009e0000, 0x008f0000,
+    0x00800000,
+]
+const _LUT_BWR = UInt32[
+    0x000000ff, 0x000f0fff, 0x001f1fff, 0x002e2eff, 0x003e3eff, 0x004d4dff, 0x006262ff, 0x007171ff,
+    0x008181ff, 0x009090ff, 0x00a0a0ff, 0x00afafff, 0x00bfbfff, 0x00ceceff, 0x00dedeff, 0x00ededff,
+    0x00fcfcff, 0x00ffeded, 0x00ffdede, 0x00ffcece, 0x00ffbfbf, 0x00ffafaf, 0x00ffa0a0, 0x00ff9090,
+    0x00ff8181, 0x00ff7171, 0x00ff6262, 0x00ff4d4d, 0x00ff3e3e, 0x00ff2e2e, 0x00ff1f1f, 0x00ff0f0f,
+    0x00ff0000,
+]
+const _LUT_PIYG = UInt32[
+    0x008e0152, 0x00c51b7d, 0x00de77ae, 0x00f1b6da, 0x00fde0ef, 0x00f7f7f7, 0x00e6f5d0, 0x00b8e186,
+    0x007fbc41, 0x004d9221, 0x00276419,
+]
+const _LUT_PRGN = UInt32[
+    0x0040004b, 0x00762a83, 0x009970ab, 0x00c2a5cf, 0x00e7d4e8, 0x00f7f7f7, 0x00d9f0d3, 0x00a6dba0,
+    0x005aae61, 0x001b7837, 0x0000441b,
+]
+const _LUT_TWILIGHT = UInt32[
+    0x00e2d9e2, 0x00d6d7dd, 0x00c2ced4, 0x00aac2cc, 0x0093b4c6, 0x0080a5c3, 0x007297c1, 0x006887be,
+    0x006276ba, 0x005f64b5, 0x005e51ad, 0x005d3da1, 0x00592a8f, 0x00511b77, 0x0045135c, 0x00381145,
+    0x002f1436, 0x003a113a, 0x004a1342, 0x005f174a, 0x00741e4f, 0x00872750, 0x00983550, 0x00a64550,
+    0x00b25652, 0x00bb6958, 0x00c27c63, 0x00c78f72, 0x00cca287, 0x00d1b5a1, 0x00d8c6bd, 0x00ded3d4,
+    0x00e2d9e2,
+]
 
 """
     ColormapSpec(id::Int64, reversed::Bool, alpha::Float64)
 
-Closed-world colormap descriptor supporting all 25 built-in colormaps,
+Closed-world colormap descriptor supporting all 34 built-in colormaps,
 `Reverse(cmap)`, and `(cmap, alpha)` tuples (matching Makie).
 """
 struct ColormapSpec
@@ -698,7 +748,16 @@ function colormap_id(s::Symbol)::Int64
     (s === :greens || s === :Greens) && return CMAP_GREENS
     s === :roma && return CMAP_ROMA
     s === :vik && return CMAP_VIK
-    return CMAP_VIRIDIS
+    (s === :Oranges || s === :oranges) && return CMAP_ORANGES
+    (s === :Purples || s === :purples) && return CMAP_PURPLES
+    (s === :YlOrRd || s === :ylorrd) && return CMAP_YLORRD
+    (s === :YlGnBu || s === :ylgnbu) && return CMAP_YLGNBU
+    s === :seismic && return CMAP_SEISMIC
+    s === :bwr && return CMAP_BWR
+    (s === :PiYG || s === :piyg) && return CMAP_PIYG
+    (s === :PRGn || s === :prgn) && return CMAP_PRGN
+    s === :twilight && return CMAP_TWILIGHT
+    error("WasmMakie: unsupported colormap :$s")
 end
 
 to_colormap_spec(c::ColormapSpec) = c
@@ -709,13 +768,6 @@ function to_colormap_spec(t::Tuple{Any, Real})
     return ColormapSpec(base.id, base.reversed, Float64(t[2]))
 end
 to_colormap_spec(s::AbstractString) = to_colormap_spec(Symbol(s))
-
-@inline function _unpack_rgb(hex::UInt32)::NTuple{3, Float64}
-    r = Float64((hex >> 16) & UInt32(0xff)) / 255.0
-    g = Float64((hex >> 8) & UInt32(0xff)) / 255.0
-    b = Float64(hex & UInt32(0xff)) / 255.0
-    return (r, g, b)
-end
 
 function _sample_lut_u32(lut::Vector{UInt32}, t::Float64, alpha::Float64)::NTuple{
     4,
@@ -741,6 +793,7 @@ function _sample_lut_u32(lut::Vector{UInt32}, t::Float64, alpha::Float64)::NTupl
 end
 
 function _lut_for_id(id::Int64)::Vector{UInt32}
+    id == CMAP_VIRIDIS && return VIRIDIS
     id == CMAP_PLASMA && return _LUT_PLASMA
     id == CMAP_INFERNO && return _LUT_INFERNO
     id == CMAP_MAGMA && return _LUT_MAGMA
@@ -764,7 +817,16 @@ function _lut_for_id(id::Int64)::Vector{UInt32}
     id == CMAP_REDS && return _LUT_REDS
     id == CMAP_GREENS && return _LUT_GREENS
     id == CMAP_ROMA && return _LUT_ROMA
-    return _LUT_VIK
+    id == CMAP_VIK && return _LUT_VIK
+    id == CMAP_ORANGES && return _LUT_ORANGES
+    id == CMAP_PURPLES && return _LUT_PURPLES
+    id == CMAP_YLORRD && return _LUT_YLORRD
+    id == CMAP_YLGNBU && return _LUT_YLGNBU
+    id == CMAP_SEISMIC && return _LUT_SEISMIC
+    id == CMAP_BWR && return _LUT_BWR
+    id == CMAP_PIYG && return _LUT_PIYG
+    id == CMAP_PRGN && return _LUT_PRGN
+    return _LUT_TWILIGHT
 end
 
 """
@@ -778,10 +840,6 @@ function sample_colormap(spec::ColormapSpec, t::Float64)::NTuple{4, Float64}
     isfinite(t) || return (0.0, 0.0, 0.0, 0.0)
     tc = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t)
     spec.reversed && (tc = 1.0 - tc)
-    if spec.id == CMAP_VIRIDIS
-        c = interpolated_getindex(VIRIDIS, tc)
-        return (c[1], c[2], c[3], c[4] * spec.alpha)
-    end
     return _sample_lut_u32(_lut_for_id(spec.id), tc, spec.alpha)
 end
 

@@ -1,0 +1,48 @@
+MANIFEST-wasmmakie-fonts.txt
+============================
+
+Work Identifier: wasmmakie-fonts (WasmMakie.jl v0.3.3)
+Upstream Sources:
+  1. TeX Gyre Heros (Makie distribution, version 2.004 derivative)
+     Copyright 2006, 2009 for TeX Gyre extensions by B. Jackowski and J.M. Nowacki
+     (on behalf of TeX users groups). Licensed under the GUST Font License / LPPL 1.3c.
+  2. DejaVu Sans (`DejaVuSans.ttf`, unmodified from Makie v0.24.11)
+     Copyright (c) 2003 by Bitstream, Inc. / (c) 2006 by Tavmjong Bah.
+     Licensed under the Bitstream Vera Fonts Copyright and Arev Fonts Copyright.
+
+LPPL 1.3c Modification & File-Renaming Notice
+---------------------------------------------
+Per the GUST Font License and LaTeX Project Public License (LPPL) 1.3c clause 6,
+the derived WOFF2 font subset files below have been renamed on disk and inside all
+OpenType `name` and CFF font tables so they are distinct from the original work:
+
+  Original Upstream File                 Derived Renamed File
+  ------------------------------------   ---------------------------------------
+  TeXGyreHerosMakie-Regular.otf          WasmMakieHeros-Regular.woff2
+  TeXGyreHerosMakie-Bold.otf             WasmMakieHeros-Bold.woff2
+  TeXGyreHerosMakie-Italic.otf           WasmMakieHeros-Italic.woff2
+  TeXGyreHerosMakie-BoldItalic.otf       WasmMakieHeros-BoldItalic.woff2
+
+Internal Font Names (all four WOFF2 faces):
+  Family Name (nameID 1, 16):            WasmMakie Heros
+  Subfamily Names (nameID 2, 17):        Regular, Bold, Italic, Bold Italic
+  PostScript Names (nameID 6, CFF):      WasmMakieHeros-Regular, WasmMakieHeros-Bold,
+                                         WasmMakieHeros-Italic, WasmMakieHeros-BoldItalic
+
+Modifications Applied (2026-12-05, WasmMakie v0.3.3):
+  - Subsetted with `fonttools subset` (`pyftsubset`) to Unicode ranges:
+    U+0020-007E (Basic Latin)
+    U+00A0-024F (Latin-1 Supplement & Latin Extended-A/B)
+    U+0370-03FF (Greek & Coptic)
+    U+2000-206F (General Punctuation)
+    U+2070-209F (Superscripts & Subscripts)
+    U+2190-22FF (Arrows & Mathematical Operators, incl. U+2212 MINUS SIGN)
+    U+25A0-25FF (Geometric Shapes)
+    U+2605      (BLACK STAR)
+  - Retained OpenType layout features: `tnum` (tabular figures), `kern`, `liga`.
+  - Converted OpenType CFF container to WOFF2 (Brotli compression) and dropped DSIG.
+  - Dropped original unsubsetted TeXGyreHerosMakie-*.otf files from assets/fonts/.
+
+Unmodified Opt-In Font File:
+  - assets/fonts/DejaVuSans.ttf (unmodified; excluded from default `html_snippet`
+    and `font_faces_json()` payloads, enabled only when `full_fonts = true`).

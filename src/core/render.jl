@@ -69,6 +69,70 @@ function _project_xy(t::AxisTransform, xs::Vector{Float64}, ys::Vector{Float64})
     return out
 end
 
+"""
+    screen_to_data(t::AxisTransform, px, py) -> (x, y)
+    screen_to_data(ax::Axis, res::ResolvedAxis, irect::Rect2, px, py) -> (x, y)
+    screen_to_data(fig::Figure, ax::Axis, px, py) -> (x, y)
+
+Convert Canvas2D pixel coordinates `(px, py)` (y-down) back into data coordinates
+`(x, y)` using the axis transform, reversing `xreversed`/`yreversed` and
+nonlinear scales (`log10`, `log2`, `log`, `sqrt`, `pseudolog10`).
+"""
+@inline function screen_to_data(
+    t::AxisTransform,
+    px::Real,
+    py::Real,
+)::NTuple{2, Float64}
+    xfrac = t.rw == 0.0 ? 0.5 : (Float64(px) - t.rx) / t.rw
+    t.xreversed && (xfrac = 1.0 - xfrac)
+    sx = t.xmin + xfrac * t.xspan
+
+    yfrac = t.rh == 0.0 ? 0.5 : (t.ry + t.rh - Float64(py)) / t.rh
+    t.yreversed && (yfrac = 1.0 - yfrac)
+    sy = t.ymin + yfrac * t.yspan
+
+    return (_inv_scale(t.xscale, sx), _inv_scale(t.yscale, sy))
+end
+
+@inline function screen_to_data(
+    ax::Axis,
+    res::ResolvedAxis,
+    irect::Rect2,
+    px::Real,
+    py::Real,
+)::NTuple{2, Float64}
+    t = AxisTransform(
+        _apply_aspect(irect, ax, res),
+        res,
+        ax.xscale,
+        ax.yscale,
+        ax.xreversed,
+        ax.yreversed,
+    )
+    return screen_to_data(t, px, py)
+end
+
+function screen_to_data(fig::Figure, ax::Axis, px::Real, py::Real)::NTuple{2, Float64}
+    found, t = _find_axis_transform(
+        0.0,
+        0.0,
+        fig.width,
+        fig.height,
+        fig.padding,
+        fig.layout,
+        fig.axes,
+        fig.axes3,
+        fig.colorbars,
+        fig.legends,
+        fig.labels,
+        fig.boxes,
+        fig.subgrids,
+        ax,
+    )
+    found || error("WasmMakie.screen_to_data: target Axis is not attached to Figure")
+    return screen_to_data(t, px, py)
+end
+
 function _apply_aspect(irect::Rect2, ax::Axis, res::ResolvedAxis)::Rect2
     ax.aspect_mode == ASPECT_FREE && return irect
     target_wh = if ax.aspect_mode == ASPECT_DATA
@@ -147,8 +211,13 @@ end
 # ── Render Entry Points ──────────────────────────────────────────────────────
 function render!(fig::Figure, ctx)
     bg = fig.backgroundcolor
-    set_fill_rgba(ctx, 255.0 * bg[1], 255.0 * bg[2], 255.0 * bg[3], bg[4])
-    fill_rect(ctx, 0.0, 0.0, fig.width, fig.height)
+    if bg[4] < 1.0
+        clear_rect(ctx, 0.0, 0.0, fig.width, fig.height)
+    end
+    if bg[4] > 0.0
+        set_fill_rgba(ctx, 255.0 * bg[1], 255.0 * bg[2], 255.0 * bg[3], bg[4])
+        fill_rect(ctx, 0.0, 0.0, fig.width, fig.height)
+    end
 
     _render_grid_contents!(
         ctx,
@@ -239,8 +308,7 @@ function _has_axis_in_row(
     return false
 end
 
-function _render_grid_contents!(
-    ctx,
+function _solve_grid_rects(
     gx::Float64,
     gy::Float64,
     gw::Float64,
@@ -411,6 +479,125 @@ function _render_grid_contents!(
         layout.rowgap,
         layout.colgap;
         outside_pad = outside_pad,
+    )
+    return (rmin, cmin, nrows, ncols, resolved, resolved3, rects)
+end
+
+function _find_axis_transform(
+    gx::Float64,
+    gy::Float64,
+    gw::Float64,
+    gh::Float64,
+    outside_pad::Float64,
+    layout::GridLayout,
+    axes::Vector{Axis},
+    axes3::Vector{Axis3},
+    colorbars::Vector{Colorbar},
+    legends::Vector{Legend},
+    labels::Vector{Label},
+    boxes::Vector{Box},
+    subgrids::Vector{NestedGrid},
+    target_ax::Axis,
+)::Tuple{Bool, AxisTransform}
+    rmin, cmin, nrows, ncols, resolved, _, rects = _solve_grid_rects(
+        gx,
+        gy,
+        gw,
+        gh,
+        outside_pad,
+        layout,
+        axes,
+        axes3,
+        colorbars,
+        legends,
+        labels,
+        boxes,
+        subgrids,
+    )
+    for i in eachindex(axes)
+        ax = axes[i]
+        if ax === target_ax
+            r1, r2, c1, c2 = _norm_span(
+                ax.row,
+                ax.row2,
+                ax.col,
+                ax.col2,
+                rmin,
+                cmin,
+                nrows,
+                ncols,
+            )
+            irect = _apply_aspect(_span_rect(rects, ncols, r1, r2, c1, c2), ax, resolved[i])
+            return (
+                true,
+                AxisTransform(irect, resolved[i], ax.xscale, ax.yscale, ax.xreversed, ax.yreversed),
+            )
+        end
+    end
+    for sg in subgrids
+        r1, r2, c1, c2 = _norm_span(
+            sg.row,
+            sg.row2,
+            sg.col,
+            sg.col2,
+            rmin,
+            cmin,
+            nrows,
+            ncols,
+        )
+        srect = _span_rect(rects, ncols, r1, r2, c1, c2)
+        found, t = _find_axis_transform(
+            srect.x,
+            srect.y,
+            srect.w,
+            srect.h,
+            0.0,
+            sg.layout,
+            sg.axes,
+            sg.axes3,
+            sg.colorbars,
+            sg.legends,
+            sg.labels,
+            sg.boxes,
+            NestedGrid[],
+            target_ax,
+        )
+        found && return (true, t)
+    end
+    dummy = AxisTransform(0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, Int64(0), Int64(0), false, false)
+    return (false, dummy)
+end
+
+function _render_grid_contents!(
+    ctx,
+    gx::Float64,
+    gy::Float64,
+    gw::Float64,
+    gh::Float64,
+    outside_pad::Float64,
+    layout::GridLayout,
+    axes::Vector{Axis},
+    axes3::Vector{Axis3},
+    colorbars::Vector{Colorbar},
+    legends::Vector{Legend},
+    labels::Vector{Label},
+    boxes::Vector{Box},
+    subgrids::Vector{NestedGrid},
+)
+    rmin, cmin, nrows, ncols, resolved, resolved3, rects = _solve_grid_rects(
+        gx,
+        gy,
+        gw,
+        gh,
+        outside_pad,
+        layout,
+        axes,
+        axes3,
+        colorbars,
+        legends,
+        labels,
+        boxes,
+        subgrids,
     )
 
     for bx in boxes
@@ -625,9 +812,9 @@ function draw_colorbar!(ctx, cb::Colorbar, irect::Rect2)
             if cb.flipaxis
                 cb.ticksvisible &&
                     _hline!(ctx, irect.x + irect.w, irect.x + irect.w + AXIS_TICKSIZE, y)
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     irect.x + irect.w + cb.spinewidth + tlen + cb.ticklabelpad,
                     y,
                     tlsize,
@@ -639,9 +826,9 @@ function draw_colorbar!(ctx, cb::Colorbar, irect::Rect2)
                 )
             else
                 cb.ticksvisible && _hline!(ctx, irect.x - AXIS_TICKSIZE, irect.x, y)
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     irect.x - cb.spinewidth - tlen - cb.ticklabelpad,
                     y,
                     tlsize,
@@ -656,9 +843,9 @@ function draw_colorbar!(ctx, cb::Colorbar, irect::Rect2)
             x = irect.x + frac * irect.w
             if cb.flipaxis
                 cb.ticksvisible && _vline!(ctx, x, irect.y - AXIS_TICKSIZE, irect.y)
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     x,
                     irect.y - cb.spinewidth - tlen - cb.ticklabelpad,
                     tlsize,
@@ -671,9 +858,9 @@ function draw_colorbar!(ctx, cb::Colorbar, irect::Rect2)
             else
                 cb.ticksvisible &&
                     _vline!(ctx, x, irect.y + irect.h, irect.y + irect.h + AXIS_TICKSIZE)
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     x,
                     irect.y + irect.h + cb.spinewidth + tlen + cb.ticklabelpad,
                     tlsize,
@@ -891,6 +1078,26 @@ function _vline!(ctx, x::Float64, y1::Float64, y2::Float64)
     return nothing
 end
 
+function _split_lines(s::String)::Vector{String}
+    out = String[]
+    buf = UInt8[]
+    cu = codeunits(s)
+    n = length(cu)
+    for i in 1:n
+        b = cu[i]
+        if b == UInt8('\n')
+            push!(out, String(buf))
+            buf = UInt8[]
+        elseif b == UInt8('\r') && i < n && cu[i + 1] == UInt8('\n')
+            continue
+        else
+            push!(buf, b)
+        end
+    end
+    push!(out, String(buf))
+    return out
+end
+
 function _text!(
     ctx,
     s::String,
@@ -908,7 +1115,73 @@ function _text!(
     set_text_align(ctx, halign)    # 0 left, 1 center, 2 right
     set_text_baseline(ctx, valign) # 0 alphabetic, 1 top, 2 middle, 3 bottom
     set_fill_rgba(ctx, 255.0 * color[1], 255.0 * color[2], 255.0 * color[3], color[4])
-    fill_text_str(ctx, s, x, y)
+    has_nl = false
+    for b in codeunits(s)
+        if b == UInt8('\n')
+            has_nl = true
+            break
+        end
+    end
+    if !has_nl
+        fill_text_str(ctx, s, x, y)
+        return nothing
+    end
+    lines = _split_lines(s)
+    nl = length(lines)
+    lh = TEXT_HEIGHT_RATIO * size
+    for k in 1:nl
+        yk = if valign == Int64(2)
+            y + (Float64(k - 1) - 0.5 * Float64(nl - 1)) * lh
+        elseif valign == Int64(3)
+            y - Float64(nl - k) * lh
+        else
+            y + Float64(k - 1) * lh
+        end
+        fill_text_str(ctx, lines[k], x, yk)
+    end
+    return nothing
+end
+
+"Render a `TickLabel`, drawing `lab.sup` as a raised superscript at 0.7x size when present."
+function _draw_tick_label!(
+    ctx,
+    lab::TickLabel,
+    x::Float64,
+    y::Float64,
+    size::Float64,
+    halign::Int64,
+    valign::Int64,
+    color::NTuple{4, Float64},
+    weight::Int64 = Int64(400),
+    fam::Int64 = Int64(0),
+    italic::Int64 = Int64(0),
+)
+    if isempty(lab.sup)
+        _text!(ctx, lab.text, x, y, size, halign, valign, color, weight, fam, italic)
+        return nothing
+    end
+    sup_size = 0.7 * size
+    w_base = _string_advance_width(lab.text, size)
+    w_sup = _string_advance_width(lab.sup, sup_size)
+    w_tot = w_base + w_sup
+    x0 = halign == Int64(0) ? x : (halign == Int64(1) ? x - 0.5 * w_tot : x - w_tot)
+    y_sup = valign == Int64(1) ? (y - 0.12 * size) :
+        valign == Int64(2) ? (y - 0.30 * size) :
+        (y - 0.40 * size)
+    _text!(ctx, lab.text, x0, y, size, Int64(0), valign, color, weight, fam, italic)
+    _text!(
+        ctx,
+        lab.sup,
+        x0 + w_base,
+        y_sup,
+        sup_size,
+        Int64(0),
+        valign,
+        color,
+        weight,
+        fam,
+        italic,
+    )
     return nothing
 end
 
@@ -1380,6 +1653,17 @@ function _draw_single_marker!(
 end
 
 # ── Axis Drawing ─────────────────────────────────────────────────────────────
+function _is_regular_edges(v::Vector{Float64})::Bool
+    n = length(v)
+    n <= 2 && return true
+    step = (v[end] - v[1]) / Float64(n - 1)
+    tol = max(1.0e-9, 1.0e-6 * abs(step))
+    for i in 2:n
+        abs((v[i] - v[i - 1]) - step) > tol && return false
+    end
+    return true
+end
+
 function _draw_plot_primary!(ctx, ax::Axis, t::AxisTransform, kind::Int64, idx::Int64)
     if kind == PLOT_LINES
         p = ax.lines[idx]
@@ -1387,17 +1671,7 @@ function _draw_plot_primary!(ctx, ax::Axis, t::AxisTransform, kind::Int64, idx::
         pattern = _linestyle_pattern(p.linestyle, p.dash_pattern, p.linewidth)
         if !isempty(p.colors) && length(p.colors) == length(pts)
             lws = fill(p.linewidth, length(pts))
-            unscaled = p.linestyle == LINESTYLE_SOLID ?
-                no_dash() :
-                p.linestyle == LINESTYLE_DASH ?
-                    Float64[3.0, 1.0] :
-                    p.linestyle == LINESTYLE_DOT ?
-                        Float64[1.0, 1.0] :
-                        p.linestyle == LINESTYLE_DASHDOT ?
-                            Float64[3.0, 1.0, 1.0, 1.0] :
-                            p.linestyle == LINESTYLE_DASHDOTDOT ?
-                                Float64[3.0, 1.0, 1.0, 1.0, 1.0, 1.0] :
-                                linestyle_to_pattern(p.dash_pattern, 1.0)
+            unscaled = _linestyle_unscaled_pattern(p.linestyle, p.dash_pattern)
             draw_lines_multi!(
                 ctx,
                 pts,
@@ -1522,21 +1796,37 @@ function _draw_plot_primary!(ctx, ax::Axis, t::AxisTransform, kind::Int64, idx::
         for k in 1:(nx * ny)
             pixels[k] = sample_colormap(p.colormap, p.values[k], lo, hi)
         end
-        x0 = px_x(t, p.xs[1])
-        x1 = px_x(t, p.xs[end])
-        y0p = px_y(t, p.ys[1])
-        y1p = px_y(t, p.ys[end])
-        draw_image_scaled!(
-            ctx,
-            pixels,
-            Int64(nx),
-            Int64(ny),
-            x0,
-            y0p,
-            x1 - x0,
-            y1p - y0p,
-            false,
-        )
+        if ax.xscale == SCALE_IDENTITY &&
+                ax.yscale == SCALE_IDENTITY &&
+                _is_regular_edges(p.xs) &&
+                _is_regular_edges(p.ys)
+            x0 = px_x(t, p.xs[1])
+            x1 = px_x(t, p.xs[end])
+            y0p = px_y(t, p.ys[1])
+            y1p = px_y(t, p.ys[end])
+            draw_image_scaled!(
+                ctx,
+                pixels,
+                Int64(nx),
+                Int64(ny),
+                x0,
+                y0p,
+                x1 - x0,
+                y1p - y0p,
+                false,
+            )
+        else
+            stride = nx + Int64(1)
+            xys = Vector{NTuple{2, Float64}}(undef, stride * (ny + Int64(1)))
+            for j in Int64(0):ny
+                yj = px_y(t, p.ys[j + 1])
+                row_off = j * stride
+                for i in Int64(1):stride
+                    xys[i + row_off] = (px_x(t, p.xs[i]), yj)
+                end
+            end
+            draw_rect_heatmap!(ctx, xys, Int64(nx), Int64(ny), pixels)
+        end
     else
         # PLOT_IMAGE
         p = ax.images[idx]
@@ -1635,7 +1925,7 @@ function _draw_plot_extended!(
     elseif kind == PLOT_SEGMENTS
         p = ax.segments[idx]
         pts = _project_xy(t, p.x, p.y)
-        pattern = _linestyle_pattern(p.linestyle, p.dash_pattern, p.linewidth)
+        unscaled = _linestyle_unscaled_pattern(p.linestyle, p.dash_pattern)
         set_line_cap(ctx, THEME_LINECAP)
         cols = Vector{NTuple{4, Float64}}(undef, length(pts))
         lws = Vector{Float64}(undef, length(pts))
@@ -1643,7 +1933,7 @@ function _draw_plot_extended!(
             cols[k] = p.color
             lws[k] = p.linewidth
         end
-        draw_multi_segments!(ctx, pts, cols, lws, pattern)
+        draw_multi_segments!(ctx, pts, cols, lws, unscaled)
     elseif kind == PLOT_FILLEDCURVE
         p = ax.filledcurves[idx]
         isempty(p.x) && return nothing
@@ -1976,9 +2266,9 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
                 translate(ctx, x, ly)
                 rotate(ctx, -ax.xticklabelrotation)
                 ha = ax.xticklabelrotation > 0.0 ? Int64(2) : Int64(0)
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     0.0,
                     0.0,
                     xtlsize,
@@ -1990,9 +2280,9 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
                 )
                 restore(ctx)
             else
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     x,
                     ly,
                     xtlsize,
@@ -2023,9 +2313,9 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
                 save(ctx)
                 translate(ctx, lx, y)
                 rotate(ctx, -ax.yticklabelrotation)
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     0.0,
                     0.0,
                     ytlsize,
@@ -2037,9 +2327,9 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
                 )
                 restore(ctx)
             else
-                _text!(
+                _draw_tick_label!(
                     ctx,
-                    lab.text,
+                    lab,
                     lx,
                     y,
                     ytlsize,
@@ -2070,7 +2360,7 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
             ax.subtitlesize,
             title_halign,
             Int64(3),
-            ax.textcolor,
+            ax.subtitlecolor,
             Int64(400),
             ax.font_family,
         )
@@ -2084,7 +2374,7 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
             ax.titlesize,
             title_halign,
             Int64(3),
-            ax.textcolor,
+            ax.titlecolor,
             Int64(700),
             ax.font_family,
         )
@@ -2099,7 +2389,7 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
             ax.xlabelsize,
             Int64(1),
             Int64(1),
-            ax.textcolor,
+            ax.xlabelcolor,
             Int64(400),
             ax.font_family,
         )
@@ -2120,7 +2410,7 @@ function draw_axis!(ctx, ax::Axis, res::ResolvedAxis, irect::Rect2)
             ax.ylabelsize,
             Int64(1),
             Int64(2),
-            ax.textcolor,
+            ax.ylabelcolor,
             Int64(400),
             ax.font_family,
         )

@@ -15,23 +15,32 @@ function _parse_limits3_kw(lims)::NTuple{6, Float64}
         )
     elseif lims isa Tuple && length(lims) == 3
         x, y, z = lims
+        (x === nothing || (x isa Tuple && length(x) == 2)) ||
+            error("WasmMakie: unsupported x limits tuple in Axis3 limits = $lims")
+        (y === nothing || (y isa Tuple && length(y) == 2)) ||
+            error("WasmMakie: unsupported y limits tuple in Axis3 limits = $lims")
+        (z === nothing || (z isa Tuple && length(z) == 2)) ||
+            error("WasmMakie: unsupported z limits tuple in Axis3 limits = $lims")
         x1, x2 = x === nothing ? (NaN, NaN) : (_lim_f64(x[1]), _lim_f64(x[2]))
         y1, y2 = y === nothing ? (NaN, NaN) : (_lim_f64(y[1]), _lim_f64(y[2]))
         z1, z2 = z === nothing ? (NaN, NaN) : (_lim_f64(z[1]), _lim_f64(z[2]))
         return (x1, x2, y1, y2, z1, z2)
     end
-    return (NaN, NaN, NaN, NaN, NaN, NaN)
+    error("WasmMakie: unsupported Axis3 limits specification: $lims")
 end
 
 function _parse_aspect3(spec)::Tuple{Int64, Vec3d}
-    if spec === :equal
+    if spec === nothing
+        return (ASPECT3_TUPLE, (1.0, 1.0, 2.0 / 3.0))
+    elseif spec === :equal
         return (ASPECT3_EQUAL, (1.0, 1.0, 1.0))
     elseif spec === :data
         return (ASPECT3_DATA, (1.0, 1.0, 1.0))
-    elseif spec isa Tuple && length(spec) == 3
+    elseif spec isa Tuple && length(spec) == 3 &&
+            spec[1] isa Real && spec[2] isa Real && spec[3] isa Real
         return (ASPECT3_TUPLE, (Float64(spec[1]), Float64(spec[2]), Float64(spec[3])))
     end
-    return (ASPECT3_TUPLE, (1.0, 1.0, 2.0 / 3.0))
+    error("WasmMakie: unsupported Axis3 aspect specification: $spec")
 end
 
 function _parse_viewmode(vm::Symbol)::Int64
@@ -52,11 +61,8 @@ function _parse_protrusions3(p)::NTuple{4, Float64}
     elseif p isa Tuple && length(p) == 4
         return (Float64(p[1]), Float64(p[2]), Float64(p[3]), Float64(p[4]))
     end
-    return (30.0, 30.0, 30.0, 30.0)
+    error("WasmMakie: unsupported Axis3 protrusions specification: $p")
 end
-
-_margin3_f64(m::Real) = Float64(m)
-_margin3_f64(m::Tuple{Real, Real}) = Float64(m[1])
 
 function _build_axis3(
     th::Theme;
@@ -168,6 +174,9 @@ function _build_axis3(
     xtm, xtn, xtp, xtl = _parse_ticks(xticks)
     ytm, ytn, ytp, ytl = _parse_ticks(yticks)
     ztm, ztn, ztp, ztl = _parse_ticks(zticks)
+    xmg_lo, xmg_hi = _parse_margin_pair(xautolimitmargin)
+    ymg_lo, ymg_hi = _parse_margin_pair(yautolimitmargin)
+    zmg_lo, zmg_hi = _parse_margin_pair(zautolimitmargin)
     tc = _color(textcolor)
     spc = _color(spinecolor)
     return Axis3(
@@ -210,9 +219,12 @@ function _build_axis3(
         y2,
         z1,
         z2,
-        _margin3_f64(xautolimitmargin),
-        _margin3_f64(yautolimitmargin),
-        _margin3_f64(zautolimitmargin),
+        xmg_lo,
+        xmg_hi,
+        ymg_lo,
+        ymg_hi,
+        zmg_lo,
+        zmg_hi,
         xreversed,
         yreversed,
         zreversed,
@@ -543,8 +555,10 @@ function _final_1d_3d(
     hi::Float64,
     user_lo::Float64,
     user_hi::Float64,
-    margin::Float64,
+    margin_lo::Float64,
+    margin_hi::Float64 = NaN,
 )::Tuple{Float64, Float64}
+    mhi = isnan(margin_hi) ? margin_lo : margin_hi
     if !isfinite(lo) || !isfinite(hi)
         lo, hi = 0.0, 1.0
     elseif lo == hi
@@ -552,8 +566,8 @@ function _final_1d_3d(
         hi += 0.5
     else
         span = hi - lo
-        lo -= margin * span
-        hi += margin * span
+        lo -= margin_lo * span
+        hi += mhi * span
     end
     isnan(user_lo) || (lo = user_lo)
     isnan(user_hi) || (hi = user_hi)
@@ -562,9 +576,30 @@ end
 
 function resolve_axis3(ax::Axis3)::ResolvedAxis3
     xlo, xhi, ylo, yhi, zlo, zhi = _plots_limits3(ax)
-    xmin, xmax = _final_1d_3d(xlo, xhi, ax.xmin, ax.xmax, ax.xautolimitmargin)
-    ymin, ymax = _final_1d_3d(ylo, yhi, ax.ymin, ax.ymax, ax.yautolimitmargin)
-    zmin, zmax = _final_1d_3d(zlo, zhi, ax.zmin, ax.zmax, ax.zautolimitmargin)
+    xmin, xmax = _final_1d_3d(
+        xlo,
+        xhi,
+        ax.xmin,
+        ax.xmax,
+        ax.xautolimitmargin,
+        ax.xautolimitmargin_hi,
+    )
+    ymin, ymax = _final_1d_3d(
+        ylo,
+        yhi,
+        ax.ymin,
+        ax.ymax,
+        ax.yautolimitmargin,
+        ax.yautolimitmargin_hi,
+    )
+    zmin, zmax = _final_1d_3d(
+        zlo,
+        zhi,
+        ax.zmin,
+        ax.zmax,
+        ax.zautolimitmargin,
+        ax.zautolimitmargin_hi,
+    )
 
     xticks, xlabels = _resolve_1d_ticks(
         xmin,

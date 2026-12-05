@@ -317,7 +317,7 @@ const CANVAS_OPS = CanvasOp[
         :draw_image_buf,
         [:x => F, :y => F, :w => F, :h => F],
         I,
-        "(x, y, w, h) => { let img = S.img, iw = S.imgW, ih = S.imgH; if (!ctx.imageSmoothingEnabled) { const m = ctx.getTransform(); const dw = Math.max(1, Math.round(Math.abs(w) * Math.hypot(m.a, m.b))), dh = Math.max(1, Math.round(Math.abs(h) * Math.hypot(m.c, m.d))); if (dw !== iw || dh !== ih) { const out = new Uint8ClampedArray(dw * dh * 4); for (let j = 0; j < dh; j++) { const sj = Math.min(ih - 1, Math.floor((j + 0.5) * ih / dh)); for (let i = 0; i < dw; i++) { const si = Math.min(iw - 1, Math.floor((i + 0.5) * iw / dw)); const o = (j * dw + i) * 4, s = (sj * iw + si) * 4; out[o] = img[s]; out[o+1] = img[s+1]; out[o+2] = img[s+2]; out[o+3] = img[s+3]; } } img = out; iw = dw; ih = dh; } } const oc = new OffscreenCanvas(iw, ih); oc.getContext('2d').putImageData(new ImageData(img, iw, ih), 0, 0); ctx.drawImage(oc, x, y, w, h); return 0n; }",
+        "(x, y, w, h) => { let img = S.img, iw = S.imgW, ih = S.imgH; if (!ctx.imageSmoothingEnabled) { const m = ctx.getTransform(); const dw = Math.max(1, Math.round(Math.abs(w) * Math.hypot(m.a, m.b))), dh = Math.max(1, Math.round(Math.abs(h) * Math.hypot(m.c, m.d))); if (dw !== iw || dh !== ih) { const out = new Uint8ClampedArray(dw * dh * 4); for (let j = 0; j < dh; j++) { const sj = Math.min(ih - 1, Math.floor((j + 0.5) * ih / dh)); for (let i = 0; i < dw; i++) { const si = Math.min(iw - 1, Math.floor((i + 0.5) * iw / dw)); const o = (j * dw + i) * 4, s = (sj * iw + si) * 4; out[o] = img[s]; out[o+1] = img[s+1]; out[o+2] = img[s+2]; out[o+3] = img[s+3]; } } img = out; iw = dw; ih = dh; } } if (!S.oc) { S.oc = new OffscreenCanvas(iw, ih); S.octx = S.oc.getContext('2d'); S.ocW = iw; S.ocH = ih; } else if (S.ocW !== iw || S.ocH !== ih) { S.oc.width = iw; S.oc.height = ih; S.ocW = iw; S.ocH = ih; } S.octx.putImageData(new ImageData(img, iw, ih), 0, 0); ctx.drawImage(S.oc, x, y, w, h); return 0n; }",
     ),
     CanvasOp(
         :set_image_smoothing,
@@ -344,7 +344,7 @@ const CANVAS_OPS = CanvasOp[
 
 # ── artifact 1: the canvas_* ccall foreign import stubs ─────────────────
 # Native WasmTarget v0.6 WasmGC host-module imports:
-# - In `WasmTarget.METHOD_TABLE` (consulted by `WasmTarget.compile`), every op
+# - Via `WasmTarget.@wasm_overlay` (consulted by `WasmTarget.compile`), every op
 #   lowers directly to `ccall((:op, "canvas2d"), ReturnType, (ArgTypes...), args...)`.
 # - On the native Julia host (e.g. host-side reactive signal-dependency analysis
 #   or native unit tests), each stub is a safe no-op returning `0` / `0.0`
@@ -363,7 +363,7 @@ for op in CANVAS_OPS
         _WASM_HOST_SINK[] = Int64(0)
         return $zero_val
     end
-    @eval Base.Experimental.@overlay WasmTarget.METHOD_TABLE @noinline function $fname(
+    @eval WasmTarget.@wasm_overlay @noinline function $fname(
         $(argexprs...),
     )::$(op.ret)
         return ccall(($op_sym, "canvas2d"), $(op.ret), $argtypes_tuple, $(argnames...))
@@ -453,8 +453,8 @@ function js_glue()
         out = """
 function canvas2d_imports(target) {
   const ctx = (target && target.getContext) ? target.getContext('2d') : target;
-  const S = { grads: [], buf: '', dash: [], img: null, imgW: 0, imgH: 0, imgI: 0,
-              fonts: ['"TeX Gyre Heros Makie", sans-serif', '"DejaVu Sans", sans-serif', 'monospace', '"Computer Modern", "Latin Modern Roman", Georgia, serif'],
+  const S = { grads: [], buf: '', dash: [], img: null, imgW: 0, imgH: 0, imgI: 0, oc: null, octx: null, ocW: 0, ocH: 0,
+              fonts: ['"WasmMakie Heros", "DejaVu Sans", sans-serif', '"DejaVu Sans", "WasmMakie Heros", sans-serif', 'ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace', '"Computer Modern", "Latin Modern Roman", Georgia, serif'],
               font: { fam: 0, size: 10, weight: 400, italic: 0 } };
   const setFont = () => { ctx.font = (S.font.italic ? 'italic ' : '') + S.font.weight + ' ' + S.font.size + 'px ' + (S.fonts[S.font.fam] || S.fonts[0]); };
   return {

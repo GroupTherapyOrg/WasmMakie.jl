@@ -48,6 +48,17 @@ jobs:
           grep -F 'window.TherapyHydrate["livedashboard"]' docs/dist/gallery/index.html
           grep -F 'rel="icon" type="image/svg+xml"' docs/dist/index.html
 
+      - name: Setup Node.js for Chromium docs smoke check
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Chromium Playwright docs smoke check
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          node docs/smoke_check.mjs docs/dist
+
       - name: Upload GitHub Pages artifact
         uses: GroupTherapyOrg/actions/deploy-pages@v1
         with:

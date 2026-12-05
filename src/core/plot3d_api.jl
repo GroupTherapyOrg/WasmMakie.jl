@@ -640,28 +640,3 @@ function mesh!(
     end
     return mesh!(ax, vx, vy, vz, fc; kwargs...)
 end
-
-# ── Non-mutating 3D Constructors (wireframe, plus 3D surface) ────────────────
-
-@inline function wireframe(
-    gp::GridPosition,
-    args::Vararg{Any, N};
-    axis::NamedTuple = NamedTuple(),
-    kwargs...,
-) where {N}
-    ax = Axis3(gp; axis...)
-    plt = wireframe!(ax, args...; kwargs...)
-    return AxisPlot(ax, plt)
-end
-
-@inline function wireframe(
-    args::Vararg{Any, N};
-    figure::NamedTuple = NamedTuple(),
-    axis::NamedTuple = NamedTuple(),
-    kwargs...,
-) where {N}
-    fig = Figure(; figure...)
-    ax = Axis3(fig[1, 1]; axis...)
-    plt = wireframe!(ax, args...; kwargs...)
-    return FigureAxisPlot(fig, ax, plt)
-end

@@ -147,16 +147,18 @@ function _final_1d_scaled(
     hi::Float64,
     user_lo::Float64,
     user_hi::Float64,
-    margin::Float64,
+    margin_lo::Float64,
+    margin_hi::Float64,
     scale::Int64,
 )
+    mhi = isnan(margin_hi) ? margin_lo : margin_hi
     if scale == SCALE_IDENTITY
         if !isfinite(lo) || !isfinite(hi) || lo == hi
             lo, hi = 0.0, 10.0
         else
             span = hi - lo
-            lo -= margin * span
-            hi += margin * span
+            lo -= margin_lo * span
+            hi += mhi * span
         end
         isnan(user_lo) || (lo = user_lo)
         isnan(user_hi) || (hi = user_hi)
@@ -176,8 +178,8 @@ function _final_1d_scaled(
         end
     else
         span = shi - slo
-        slo -= margin * span
-        shi += margin * span
+        slo -= margin_lo * span
+        shi += mhi * span
     end
     if !isnan(user_lo)
         uslo = _apply_scale(scale, user_lo)
@@ -191,6 +193,15 @@ function _final_1d_scaled(
     dhi = isnan(user_hi) ? _inv_scale(scale, shi) : user_hi
     return dlo, dhi, slo, shi
 end
+
+_final_1d_scaled(
+    lo::Float64,
+    hi::Float64,
+    user_lo::Float64,
+    user_hi::Float64,
+    margin::Float64,
+    scale::Int64,
+) = _final_1d_scaled(lo, hi, user_lo, user_hi, margin, NaN, scale)
 
 """
     final_limits(ax) -> (xmin, xmax, ymin, ymax)
@@ -206,6 +217,7 @@ function final_limits(ax::Axis)
         ax.xmin,
         ax.xmax,
         ax.xautolimitmargin,
+        ax.xautolimitmargin_hi,
         ax.xscale,
     )
     ymin, ymax, _, _ = _final_1d_scaled(
@@ -214,35 +226,16 @@ function final_limits(ax::Axis)
         ax.ymin,
         ax.ymax,
         ax.yautolimitmargin,
+        ax.yautolimitmargin_hi,
         ax.yscale,
     )
     return xmin, xmax, ymin, ymax
 end
 
 function _label_advance_width(l::TickLabel, size::Float64)
-    t = TableExtents()
-    w = 0.0
-    for c in l.text
-        w += glyph_extent!(
-            t,
-            nothing,
-            Int64(codepoint(c)),
-            Int64(0),
-            Int64(400),
-            Int64(0),
-        ).hadvance
-    end
-    for c in l.sup
-        w += glyph_extent!(
-            t,
-            nothing,
-            Int64(codepoint(c)),
-            Int64(0),
-            Int64(400),
-            Int64(0),
-        ).hadvance
-    end
-    return w * size
+    w = _string_advance_width(l.text, size)
+    !isempty(l.sup) && (w += _string_advance_width(l.sup, 0.7 * size))
+    return w
 end
 
 function _string_advance_width(s::String, size::Float64)
@@ -400,6 +393,32 @@ function _resolve_1d_ticks(
     elseif mode == TICKS_LINEAR
         pos = locateticks(dmin, dmax, n_ideal)
         return pos, format_ticks_auto(pos)
+    elseif mode == TICKS_WILKINSON
+        k = max(Int64(2), n_ideal)
+        kmin = min(Int64(3), k)
+        kmax = max(Int64(10), Int64(2) * k)
+        pos = scale == SCALE_IDENTITY ?
+            optimize_ticks(
+                dmin,
+                dmax;
+                k_min = kmin,
+                k_max = kmax,
+                k_ideal = k,
+                extend_ticks = false,
+                strict_span = true,
+            )[1] :
+            scale == SCALE_SQRT ?
+                optimize_ticks(
+                    max(0.0, dmin),
+                    max(0.0, dmax);
+                    k_min = kmin,
+                    k_max = kmax,
+                    k_ideal = k,
+                    extend_ticks = false,
+                    strict_span = true,
+                )[1] :
+                _log_ticks(dmin, dmax, scale)
+        return pos, format_ticks_auto(pos)
     else
         pos = scale == SCALE_IDENTITY ?
             wilkinson_ticks_default(dmin, dmax) :
@@ -509,6 +528,7 @@ function resolve_axis(ax::Axis)::ResolvedAxis
         ax.xmin,
         ax.xmax,
         ax.xautolimitmargin,
+        ax.xautolimitmargin_hi,
         ax.xscale,
     )
     ymin, ymax, symin, symax = _final_1d_scaled(
@@ -517,6 +537,7 @@ function resolve_axis(ax::Axis)::ResolvedAxis
         ax.ymin,
         ax.ymax,
         ax.yautolimitmargin,
+        ax.yautolimitmargin_hi,
         ax.yscale,
     )
     return _resolve_axis_with_limits(ax, xmin, xmax, sxmin, sxmax, ymin, ymax, symin, symax)
@@ -542,6 +563,7 @@ function resolve_axes(axes::Vector{Axis})::Vector{ResolvedAxis}
             ax.xmin,
             ax.xmax,
             ax.xautolimitmargin,
+            ax.xautolimitmargin_hi,
             ax.xscale,
         )
         ymins[i], ymaxs[i], symins[i], symaxs[i] = _final_1d_scaled(
@@ -550,6 +572,7 @@ function resolve_axes(axes::Vector{Axis})::Vector{ResolvedAxis}
             ax.ymin,
             ax.ymax,
             ax.yautolimitmargin,
+            ax.yautolimitmargin_hi,
             ax.yscale,
         )
     end

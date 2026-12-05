@@ -3,15 +3,15 @@ module WasmMakieTherapyExt
 import Therapy
 import WasmMakie
 
-const _FONT_CTX_LOCK = ReentrantLock()
-const _RENDERED_FONT_CTXS = WeakKeyDict{Therapy.SSRContext, Bool}()
+const _SSR_ASSETS_LOCK = ReentrantLock()
+const _RENDERED_SSR_CTXS = WeakKeyDict{Therapy.SSRContext, Bool}()
 
-function _needs_fonts!(ctx::Therapy.SSRContext)::Bool
-    lock(_FONT_CTX_LOCK) do
-        if haskey(_RENDERED_FONT_CTXS, ctx)
+function _needs_shared_assets!(ctx::Therapy.SSRContext)::Bool
+    lock(_SSR_ASSETS_LOCK) do
+        if haskey(_RENDERED_SSR_CTXS, ctx)
             return false
         end
-        _RENDERED_FONT_CTXS[ctx] = true
+        _RENDERED_SSR_CTXS[ctx] = true
         return true
     end
 end
@@ -37,11 +37,16 @@ end
 Render a `WasmMakie.Figure` directly inside any Therapy.jl VNode tree (e.g.
 `Div(:class => "card", fig)`).
 
-Uses responsive HiDPI Canvas2D rendering and automatically deduplicates the
-bundled Makie fonts across multiple figures within the same SSR pass.
+Uses responsive HiDPI Canvas2D rendering and automatically deduplicates both
+the JS runtime/specs and the bundled Makie fonts across multiple figures within
+the same SSR pass.
 """
 function Therapy.render_html!(io::IO, fig::WasmMakie.Figure, ctx::Therapy.SSRContext)
-    print(io, WasmMakie.html_snippet(fig; fonts = _needs_fonts!(ctx), hidpi = true))
+    first = _needs_shared_assets!(ctx)
+    print(
+        io,
+        WasmMakie.html_snippet(fig; fonts = first, runtime = first, hidpi = true),
+    )
     return nothing
 end
 

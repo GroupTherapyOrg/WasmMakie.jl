@@ -70,7 +70,7 @@ export DataAspect, AxisAspect, LinearTicks, WilkinsonTicks, IntervalsBetween, ps
 export limits!, xlims!, ylims!, zlims!, autolimits!
 export linkxaxes!, linkyaxes!, linkaxes!
 export hidedecorations!, hidexdecorations!, hideydecorations!, hidespines!
-export render!, Rect2
+export render!, Rect2, screen_to_data
 export Camera3D, MeshBuffer3D, LineBuffer3D, ScatterBuffer3D
 
 # Text & layout utilities

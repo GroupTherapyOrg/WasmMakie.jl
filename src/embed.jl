@@ -60,40 +60,61 @@ function _next_embed_id()
 end
 
 """
-    html_snippet(fig::Figure; id = <auto>, fonts = true, hidpi = false) -> String
+    html_snippet(fig::Figure; id = <auto>, fonts = true, runtime = true, hidpi = false, full_fonts = false, font_urls = nothing) -> String
 
-A fully self-contained HTML fragment displaying the figure: canvas element,
-generated glue, bundled fonts (data: URLs), the recorded command stream, and
-the replayer. No external requests, no framework, no wasm — the figure is
-already computed. For interactive islands use `wasm_html_snippet` with a
-host-compiled module.
+A self-contained HTML fragment displaying the figure: canvas element,
+generated glue, bundled fonts (or custom `font_urls`), the recorded command
+stream, and the replayer. Set `fonts = false` and `runtime = false` on
+subsequent snippets within the same page to deduplicate shared helpers and
+font payloads across multiple figures.
 """
 function html_snippet(
     fig::Figure;
     id::AbstractString = _next_embed_id(),
     fonts::Bool = true,
+    runtime::Bool = true,
     hidpi::Bool = false,
+    full_fonts::Bool = false,
+    font_urls = nothing,
 )
     r = RecordingCtx(; canvas_w = fig.width, canvas_h = fig.height)
     render!(fig, r)
     w = Int64(round(fig.width))
     h = Int64(round(fig.height))
-    faces = fonts ? font_faces_json() : "[]"
+    faces = fonts ? font_faces_json(; full_fonts = full_fonts, font_urls = font_urls) : "[]"
     hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h));\n      " : ""
     stream = _safe_script_json(to_json(r))
+    rt_block = runtime ? """
+    if (!globalThis.canvas2d_imports) {
+      (function (g) {
+    $(js_glue())
+      g.canvas2d_imports = canvas2d_imports;
+      g.canvas2d_setup_hidpi = canvas2d_setup_hidpi;
+      g.canvas2d_create_back_buffer = canvas2d_create_back_buffer;
+      g.canvas2d_present_frame = canvas2d_present_frame;
+      g.canvas2d_frame_presenter = canvas2d_frame_presenter;
+      g.canvas2d_fonts_ready = canvas2d_fonts_ready;
+      g.canvas2d_load_fonts = canvas2d_load_fonts;
+      })(globalThis);
+    }
+    if (!globalThis.replayCommands) {
+    $(replay_js())
+    }
+    if (!globalThis.__wasmmakieSpecs) {
+      globalThis.__wasmmakieSpecs = $(js_specs());
+    }
+    """ : ""
     return """
     <div class="wasmmakie-figure">
     <canvas id="$(id)" width="$(w)" height="$(h)"></canvas>
-    <script>
+    <script data-therapy-rerun="blocking">
     (function () {
-    $(js_glue())
-    $(replay_js())
-    const __prev = document.currentScript && document.currentScript.previousElementSibling;
+    $(rt_block)const __prev = document.currentScript && document.currentScript.previousElementSibling;
     const __canvas = (__prev && __prev.tagName === "CANVAS") ? __prev : document.getElementById("$(id)");
     if (!__canvas) return;
     const __faces = $(faces);
     var __draw = function () {
-      $(hidpi_setup)replayCommands($(stream), __canvas, canvas2d_imports, $(js_specs()));
+      $(hidpi_setup)replayCommands($(stream), __canvas, canvas2d_imports, globalThis.__wasmmakieSpecs);
       __canvas.dataset.wasmmakieDone = "1";   // hosts/tests can await this
     };
     // draw synchronously once fonts are ready; otherwise await without blocking
@@ -106,7 +127,7 @@ function html_snippet(
 end
 
 """
-    wasm_html_snippet(wasm_bytes, export_name; width, height, id, fonts, hidpi) -> String
+    wasm_html_snippet(wasm_bytes, export_name; width, height, id, fonts, hidpi, full_fonts, font_urls) -> String
 
 The same self-contained fragment around a HOST-COMPILED wasm module: the
 canvas, glue, fonts, the module (base64), instantiation against the
@@ -122,16 +143,18 @@ function wasm_html_snippet(
     id::AbstractString = _next_embed_id(),
     fonts::Bool = true,
     hidpi::Bool = false,
+    full_fonts::Bool = false,
+    font_urls = nothing,
 )
     b64 = _base64encode(wasm_bytes)
-    faces = fonts ? font_faces_json() : "[]"
+    faces = fonts ? font_faces_json(; full_fonts = full_fonts, font_urls = font_urls) : "[]"
     w = Int(width)
     h = Int(height)
     hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h));\n      " : ""
     return """
     <div class="wasmmakie-figure">
     <canvas id="$(id)" width="$(w)" height="$(h)"></canvas>
-    <script>
+    <script data-therapy-rerun="blocking">
     (function () {
     $(js_glue())
     const __prev = document.currentScript && document.currentScript.previousElementSibling;
@@ -169,22 +192,34 @@ function wasm_html_snippet(
 end
 
 """
-    compile_figure(f, argtypes = (); optimize = true, world = Base.get_world_counter()) -> Vector{UInt8}
+    compile_figure(
+        f,
+        argtypes = ();
+        optimize = true,
+        opt_level = :Os,
+        exception_mode = :values,
+        world = Base.get_world_counter(),
+    ) -> Vector{UInt8}
 
 Compile a WasmMakie drawing function `f` to a WasmGC module via
-`WasmTarget.compile(f, argtypes; optimize, world, host_modules=["canvas2d"])`.
-The compiled module imports Canvas2D operations from `"canvas2d"` (provided by
-`js_glue()`'s `canvas2d_imports(canvas)`).
+`WasmTarget.compile`. The compiled module imports Canvas2D operations from
+`"canvas2d"` (provided by `js_glue()`'s `canvas2d_imports(canvas)`).
+`opt_level` and `exception_mode` are forwarded to `WasmTarget.Config` on
+WasmTarget >= 0.8 (and `opt_level` to `WasmTarget.compile` on 0.7).
 """
 function compile_figure(
     @nospecialize(f),
     argtypes::Tuple = ();
     optimize::Bool = true,
+    opt_level::Symbol = :Os,
+    exception_mode::Symbol = :values,
     world::UInt = Base.get_world_counter(),
 )::Vector{UInt8}
     if isdefined(WasmTarget, :Config)
         cfg = WasmTarget.Config(;
             optimize = optimize,
+            opt_level = opt_level,
+            exception_mode = exception_mode,
             world = world,
             host_modules = ["canvas2d"],
             ir_cache = true,
@@ -195,6 +230,7 @@ function compile_figure(
         f,
         argtypes;
         optimize = optimize,
+        opt_level = opt_level,
         world = world,
         host_modules = ["canvas2d"],
     )
@@ -208,20 +244,27 @@ No-op backend activation for drop-in compatibility with `CairoMakie.activate!()`
 activate!(; kwargs...) = nothing
 
 """
-    save(path::AbstractString, fig::Figure; fonts = true, hidpi = false) -> String
+    save(path::AbstractString, fig::Figure; fonts = true, hidpi = false, full_fonts = false, font_urls = nothing) -> String
 
 Save a `Figure` to disk:
 - `.html` / `.htm`: writes a standalone HTML document embedding `html_snippet(fig)`.
 - `.json`: writes the recorded Canvas2D JSON command stream.
 - `.png`: renders via Playwright/Chromium if available.
 """
-function save(path::AbstractString, fig::Figure; fonts::Bool = true, hidpi::Bool = false)
+function save(
+    path::AbstractString,
+    fig::Figure;
+    fonts::Bool = true,
+    hidpi::Bool = false,
+    full_fonts::Bool = false,
+    font_urls = nothing,
+)
     lower = lowercase(path)
     if endswith(lower, ".html") || endswith(lower, ".htm")
         html = """<!doctype html>
 <html><head><meta charset="utf-8"><title>WasmMakie Figure</title></head>
 <body style="margin:0;padding:16px;background:#fff;">
-$(html_snippet(fig; fonts = fonts, hidpi = hidpi))
+$(html_snippet(fig; fonts = fonts, hidpi = hidpi, full_fonts = full_fonts, font_urls = font_urls))
 </body></html>
 """
         write(path, html)
@@ -238,7 +281,7 @@ $(html_snippet(fig; fonts = fonts, hidpi = hidpi))
         render!(fig, r)
         w = Int64(round(fig.width))
         h = Int64(round(fig.height))
-        faces = fonts ? font_faces_json() : "[]"
+        faces = fonts ? font_faces_json(; full_fonts = full_fonts, font_urls = font_urls) : "[]"
         hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h), 2);\n      " : ""
         stream = _safe_script_json(to_json(r))
         out_path = abspath(String(path))

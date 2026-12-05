@@ -493,10 +493,10 @@ function _render_axis3_meshes!(ctx, ax::Axis3, cam::Camera3D)::Tuple{
     end
 
     npix = bw * bh
-    pix = Vector{NTuple{4, Float64}}(undef, npix)
+    pix = Vector{UInt32}(undef, npix)
     depthbuf = Vector{Float64}(undef, npix)
     for k in 1:npix
-        pix[k] = (0.0, 0.0, 0.0, 0.0)
+        pix[k] = UInt32(0)
         depthbuf[k] = Inf
     end
 
@@ -627,7 +627,13 @@ function _render_axis3_lines!(
         nsegs == 0 && continue
 
         dash = _linestyle_pattern(ln.linestyle, ln.dash_pattern, ln.linewidth)
-        set_line_style!(ctx, dash, Int64(2), Int64(2), THEME_MITER_LIMIT_ANGLE)
+        set_line_style!(
+            ctx,
+            dash,
+            Int64(2),
+            Int64(2),
+            1.0 / sin(THEME_MITER_LIMIT_ANGLE / 2.0),
+        )
         set_line_width(ctx, ln.linewidth)
 
         if isempty(ln.colors)
@@ -862,10 +868,9 @@ function _draw_dim_ticks_and_labels!(
             lx = q1[1] + dist * ux
             ly = q1[2] + dist * uy
             lab = labels[i]
-            txt = isempty(lab.sup) ? lab.text : (lab.text * "^" * lab.sup)
-            _text!(
+            _draw_tick_label!(
                 ctx,
-                txt,
+                lab,
                 lx,
                 ly,
                 ticklabelsize,

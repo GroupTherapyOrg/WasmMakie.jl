@@ -714,8 +714,11 @@ mutable struct Axis3
     zmin::Float64
     zmax::Float64
     xautolimitmargin::Float64
+    xautolimitmargin_hi::Float64
     yautolimitmargin::Float64
+    yautolimitmargin_hi::Float64
     zautolimitmargin::Float64
+    zautolimitmargin_hi::Float64
     xreversed::Bool
     yreversed::Bool
     zreversed::Bool

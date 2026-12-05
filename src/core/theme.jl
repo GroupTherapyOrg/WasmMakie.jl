@@ -23,8 +23,9 @@ const THEME_PATCHCOLOR = (0.4, 0.4, 0.4, 1.0)
 const THEME_COLORMAP = :viridis
 
 const FONT_FAMILY_SANS = Int64(0)
-const FONT_FAMILY_MONO = Int64(1)
-const FONT_FAMILY_SERIF = Int64(2)
+const FONT_FAMILY_DEJAVU = Int64(1)
+const FONT_FAMILY_MONO = Int64(2)
+const FONT_FAMILY_SERIF = Int64(3)
 
 const DEFAULT_GRID_COLOR = (0.0, 0.0, 0.0, 0.11999999731779099)
 const DEFAULT_MINORGRID_COLOR = (0.0, 0.0, 0.0, 0.05000000074505806)
@@ -153,8 +154,10 @@ function _font_family_code(f)::Int64
     f isa Integer && return Int64(f)
     if f === :serif || f === :latex || f === :tex || f === :cmu
         return FONT_FAMILY_SERIF
-    elseif f === :mono || f === :monospace || f === :dejavu
+    elseif f === :mono || f === :monospace
         return FONT_FAMILY_MONO
+    elseif f === :dejavu
+        return FONT_FAMILY_DEJAVU
     elseif f isa AbstractString
         lf = lowercase(String(f))
         (
@@ -167,6 +170,7 @@ function _font_family_code(f)::Int64
         (
             occursin("mono", lf) || occursin("courier", lf) || occursin("code", lf)
         ) && return FONT_FAMILY_MONO
+        occursin("dejavu sans", lf) && return FONT_FAMILY_DEJAVU
     end
     return FONT_FAMILY_SANS
 end

@@ -172,7 +172,7 @@ scatter!(ax, cos.(ts), sin.(ts), ts ./ 2pi; color = ts, colormap = :turbo, marke
     cards = map(starters) do ex
         fig = WM.Figure(size = (460.0, 340.0))
         ex.build(fig)
-        snippet = WM.html_snippet(fig; fonts = first_snip, hidpi = true)
+        snippet = WM.html_snippet(fig; fonts = first_snip, runtime = first_snip, hidpi = true)
         first_snip = false
         Div(
             Symbol("data-gallery-card") => "1",
@@ -233,7 +233,7 @@ function MultiPanelVolcanoShowcase()
     WM.wireframe!(ax3, xs, ys, zs; color = (:black, 0.16), linewidth = 0.5)
     WM.Colorbar(fig[1, 3], cf; label = "Elevation")
 
-    snippet = WM.html_snippet(fig; fonts = false, hidpi = true)
+    snippet = WM.html_snippet(fig; fonts = false, runtime = false, hidpi = true)
     return Div(
         :class => "wm-stage w-full",
         Div(
@@ -256,7 +256,7 @@ function GalleryGrid()
         scene.name == "axis3_multipanel_2d_3d" && continue
         fig = WM.Figure(size = (GALLERY_W, GALLERY_H))
         scene.build(WM, fig)
-        snippet = WM.html_snippet(fig; fonts = false, hidpi = true)
+        snippet = WM.html_snippet(fig; fonts = false, runtime = false, hidpi = true)
         title = _clean_axis3_title(scene.name)
         push!(
             cells,
@@ -282,7 +282,7 @@ function GalleryGrid()
     for scene in CoreCorpus.CORPUS
         fig = WM.Figure(size = (GALLERY_W, GALLERY_H))
         scene.build_core(fig)
-        snippet = WM.html_snippet(fig; fonts = false, hidpi = true)
+        snippet = WM.html_snippet(fig; fonts = false, runtime = false, hidpi = true)
         title = _clean_scene_title(scene.name)
         cat = _scene_category(scene.name)
         badge = cat == "colormaps" ? "Colormap" : cat == "multipanel" ? "Layout" : "2D"

@@ -199,7 +199,7 @@ mutable struct TextPlot
     color::NTuple{4, Float64}
     fontsize::Float64
     font_weight::Int64   # 400 regular, 700 bold
-    font_family::Int64   # 0 sans, 1 mono, 2 serif
+    font_family::Int64   # 0 sans, 1 dejavu, 2 mono, 3 serif
     font_italic::Int64   # 0 normal, 1 italic
     halign::Int64        # 0 left, 1 center, 2 right
     valign::Int64        # 0 alphabetic, 1 top, 2 middle, 3 bottom
@@ -308,6 +308,10 @@ function _linestyle_pattern(code::Int64, custom::Vector{Float64}, lw::Float64)::
         lw,
     )
     return isempty(custom) ? no_dash() : linestyle_to_pattern(custom, lw)
+end
+
+@inline function _linestyle_unscaled_pattern(code::Int64, custom::Vector{Float64})::Vector{Float64}
+    return _linestyle_pattern(code, custom, 1.0)
 end
 
 function _marker_spec(s::Symbol)::Tuple{Int64, String}

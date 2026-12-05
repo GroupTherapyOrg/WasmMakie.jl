@@ -109,7 +109,7 @@ for op in CANVAS_OPS
 
     # WasmCtx: forward to the ccall stub (becomes the wasm import call).
     # Ops taking WasmExternRef convert Julia Strings via WasmTarget.to_js_string
-    # inside WasmTarget.METHOD_TABLE so native host calls (e.g. host-side
+    # via `WasmTarget.@wasm_overlay` so native host calls (e.g. host-side
     # reactive signal analysis) remain safe no-ops.
     if isempty(snames)
         @eval $fname(::WasmCtx, $(ctx_argexprs...)) = $stub($(wasm_call_args...))
@@ -119,7 +119,7 @@ for op in CANVAS_OPS
             _WASM_HOST_SINK[] = Int64(0)
             return $zero_val
         end
-        @eval Base.Experimental.@overlay WasmTarget.METHOD_TABLE function $fname(
+        @eval WasmTarget.@wasm_overlay function $fname(
             ::WasmCtx,
             $(ctx_argexprs...),
         )::$(op.ret)

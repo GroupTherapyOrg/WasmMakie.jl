@@ -67,17 +67,36 @@ write("wasmmakie_glue.js", js_glue())"""
 
     wasmtarget_js = """const canvas = document.getElementById("plot");
 const presenter = canvas2d_frame_presenter(canvas);
+const faces = [
+  {
+    family: "WasmMakie Heros",
+    weight: 400,
+    style: "normal",
+    url: "/fonts/WasmMakieHeros-Regular.woff2",
+  },
+];
+await canvas2d_load_fonts(faces);
+canvas2d_setup_hidpi(presenter.target, 640, 400);
 
 const { instance } = await WebAssembly.instantiateStreaming(
   fetch("pca_plot.wasm"),
   {
-    canvas2d: canvas2d_imports(presenter.offscreen),
+    canvas2d: canvas2d_imports(presenter.target),
+    dart: {
+      stackTraceGetCurrent: () => new Error().stack || "",
+      stackTraceToString: (t) => String(t),
+      print: (s) => console.log(s),
+      stringFromAsciiBytes: () => "",
+      stringFromCharCodeArray: () => "",
+    },
+    io: new Proxy({}, { get: () => () => 0 }),
     Math: { pow: Math.pow },
   },
   { builtins: ["js-string"] }
 );
 
 function redraw(seed) {
+  canvas2d_setup_hidpi(presenter.target, 640, 400);
   instance.exports.draw_pca_projection(BigInt(seed));
   presenter.present();
 }
@@ -359,9 +378,11 @@ end"""
                     Thead(Tr(Th("Function"), Th("Purpose"))),
                     Tbody(
                         Tr(
-                            Td(c("html_snippet(fig; fonts = true, hidpi = false)")),
+                            Td(c("html_snippet(fig; fonts = true, runtime = true, hidpi = false)")),
                             Td(
-                                "Self-contained HTML fragment with canvas, bundled fonts, recorded Canvas2D stream, and JS replayer.",
+                                "Self-contained HTML fragment with canvas, bundled fonts, recorded Canvas2D stream, and JS replayer (set ",
+                                c("fonts = false, runtime = false"),
+                                " on subsequent figures).",
                             ),
                         ),
                         Tr(
@@ -377,7 +398,7 @@ end"""
                             ),
                         ),
                         Tr(
-                            Td(c("compile_figure(fn, argtypes; optimize = true)")),
+                            Td(c("compile_figure(fn, argtypes; optimize = true, opt_level = :Os, exception_mode = :values)")),
                             Td(
                                 "Compile a WasmMakie plotting function to WasmGC bytes against the ",
                                 c("\"canvas2d\""),
@@ -411,9 +432,11 @@ end"""
                             ),
                         ),
                         Tr(
-                            Td(c("font_faces_json()")),
+                            Td(c("font_faces_json(; full_fonts = false, font_urls = nothing)")),
                             Td(
-                                "Bundled Makie font payloads for crisp, reproducible Canvas2D text metrics across browsers.",
+                                "Bundled WOFF2 Makie font payloads (74 KB default, or external ",
+                                c("font_urls"),
+                                ") for crisp, reproducible Canvas2D text metrics across browsers.",
                             ),
                         ),
                     ),

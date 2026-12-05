@@ -217,7 +217,12 @@ function bindOrbit3D(){
     var zmEl=root.querySelector('[data-orbit-zoom]');
     if(!canvas||!azEl||!elEl)return;
     root.dataset.orbitBound='1';
-    var drag=null;
+    var drag=null, rafPending=0, pendingAz=null, pendingEl=null;
+    function flushDrag(){
+      rafPending=0;
+      if(pendingAz!==null&&pendingAz!==azEl.value){azEl.value=pendingAz;azEl.dispatchEvent(new Event('input',{bubbles:true}));}
+      if(pendingEl!==null&&pendingEl!==elEl.value){elEl.value=pendingEl;elEl.dispatchEvent(new Event('input',{bubbles:true}));}
+    }
     canvas.addEventListener('pointerdown',function(e){
       if(e.button!==0&&e.pointerType==='mouse')return;
       if(canvas.setPointerCapture)try{canvas.setPointerCapture(e.pointerId);}catch(_){}
@@ -230,10 +235,11 @@ function bindOrbit3D(){
       var naz=Math.round((drag.az-dx*0.65)%360);
       if(naz<0)naz+=360;
       var nel=Math.max(-80,Math.min(80,Math.round(drag.el+dy*0.55)));
-      if(String(naz)!==azEl.value){azEl.value=String(naz);azEl.dispatchEvent(new Event('input',{bubbles:true}));}
-      if(String(nel)!==elEl.value){elEl.value=String(nel);elEl.dispatchEvent(new Event('input',{bubbles:true}));}
+      pendingAz=String(naz);
+      pendingEl=String(nel);
+      if(!rafPending){rafPending=requestAnimationFrame(flushDrag);}
     });
-    function endDrag(e){if(drag&&e.pointerId===drag.id){drag=null;}}
+    function endDrag(e){if(drag&&e.pointerId===drag.id){if(rafPending){cancelAnimationFrame(rafPending);flushDrag();}drag=null;}}
     canvas.addEventListener('pointerup',endDrag);
     canvas.addEventListener('pointercancel',endDrag);
     if(zmEl){
