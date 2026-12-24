@@ -26,6 +26,7 @@ jobs:
         with:
           julia-version: '1.12'
           project: docs
+          fresh-registry: 'true'
 
       - name: Build docs (incremental Therapy.jl cache)
         uses: GroupTherapyOrg/actions/build-site@v1
