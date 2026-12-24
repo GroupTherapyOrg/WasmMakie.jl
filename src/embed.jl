@@ -59,21 +59,31 @@ function _next_embed_id()
     return "wasmmakie-$(_EMBED_COUNTER[])"
 end
 
+function _figure_fonts(r::RecordingCtx, fonts::Union{Bool, Symbol}, full_fonts::Bool, font_urls)::String
+    fonts isa Symbol && fonts !== :extra && error("html_snippet: `fonts` is true, false or :extra")
+    fonts === false && return "[]"
+    return font_faces_json(;
+        full_fonts = full_fonts, font_urls = font_urls, serif = _serif_faces(r.commands), default = fonts === true,
+    )
+end
+
 """
-    html_snippet(fig::Figure; id = <auto>, fonts = true, runtime = true, hidpi = false, full_fonts = false, font_urls = nothing) -> String
+    html_snippet(fig::Figure; id = <auto>, fonts = true, runtime = true, hidpi = true, full_fonts = false, font_urls = nothing) -> String
 
 A self-contained HTML fragment displaying the figure: canvas element,
 generated glue, bundled fonts (or custom `font_urls`), the recorded command
 stream, and the replayer. Set `fonts = false` and `runtime = false` on
 subsequent snippets within the same page to deduplicate shared helpers and
-font payloads across multiple figures.
+font payloads across multiple figures. Figures with `theme_latexfonts()` also
+bring the faces of that font that they use; `fonts = :extra` brings only those,
+for a page that already has the default fonts.
 """
 function html_snippet(
     fig::Figure;
     id::AbstractString = _next_embed_id(),
-    fonts::Bool = true,
+    fonts::Union{Bool, Symbol} = true,
     runtime::Bool = true,
-    hidpi::Bool = false,
+    hidpi::Bool = true,
     full_fonts::Bool = false,
     font_urls = nothing,
 )
@@ -81,7 +91,7 @@ function html_snippet(
     render!(fig, r)
     w = Int64(round(fig.width))
     h = Int64(round(fig.height))
-    faces = fonts ? font_faces_json(; full_fonts = full_fonts, font_urls = font_urls) : "[]"
+    faces = _figure_fonts(r, fonts, full_fonts, font_urls)
     hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h));\n      " : ""
     stream = _safe_script_json(to_json(r))
     rt_block = runtime ? """
@@ -127,13 +137,13 @@ function html_snippet(
 end
 
 """
-    wasm_html_snippet(wasm_bytes, export_name; width, height, id, fonts, hidpi, full_fonts, font_urls) -> String
+    wasm_html_snippet(wasm_bytes, export_name; width, height, id, fonts, hidpi, full_fonts, serif, font_urls) -> String
 
 The same self-contained fragment around a HOST-COMPILED wasm module: the
 canvas, glue, fonts, the module (base64), instantiation against the
 `canvas2d` imports, and one call of `export_name` (the stateless-recompute
 entry). Hosts that re-render on state changes keep the instance and call the
-export again.
+export again. Set `serif = true` when the module draws with `theme_latexfonts()`.
 """
 function wasm_html_snippet(
     wasm_bytes::Vector{UInt8},
@@ -142,12 +152,13 @@ function wasm_html_snippet(
     height::Integer,
     id::AbstractString = _next_embed_id(),
     fonts::Bool = true,
-    hidpi::Bool = false,
+    hidpi::Bool = true,
     full_fonts::Bool = false,
+    serif::Bool = false,
     font_urls = nothing,
 )
     b64 = _base64encode(wasm_bytes)
-    faces = fonts ? font_faces_json(; full_fonts = full_fonts, font_urls = font_urls) : "[]"
+    faces = fonts ? font_faces_json(; full_fonts = full_fonts, serif = serif, font_urls = font_urls) : "[]"
     w = Int(width)
     h = Int(height)
     hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h));\n      " : ""
@@ -244,7 +255,7 @@ No-op backend activation for drop-in compatibility with `CairoMakie.activate!()`
 activate!(; kwargs...) = nothing
 
 """
-    save(path::AbstractString, fig::Figure; fonts = true, hidpi = false, full_fonts = false, font_urls = nothing) -> String
+    save(path::AbstractString, fig::Figure; fonts = true, hidpi = true, full_fonts = false, font_urls = nothing) -> String
 
 Save a `Figure` to disk:
 - `.html` / `.htm`: writes a standalone HTML document embedding `html_snippet(fig)`.
@@ -255,7 +266,7 @@ function save(
     path::AbstractString,
     fig::Figure;
     fonts::Bool = true,
-    hidpi::Bool = false,
+    hidpi::Bool = true,
     full_fonts::Bool = false,
     font_urls = nothing,
 )
@@ -281,7 +292,7 @@ $(html_snippet(fig; fonts = fonts, hidpi = hidpi, full_fonts = full_fonts, font_
         render!(fig, r)
         w = Int64(round(fig.width))
         h = Int64(round(fig.height))
-        faces = fonts ? font_faces_json(; full_fonts = full_fonts, font_urls = font_urls) : "[]"
+        faces = _figure_fonts(r, fonts, full_fonts, font_urls)
         hidpi_setup = hidpi ? "canvas2d_setup_hidpi(__canvas, $(w), $(h), 2);\n      " : ""
         stream = _safe_script_json(to_json(r))
         out_path = abspath(String(path))

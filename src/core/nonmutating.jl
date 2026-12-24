@@ -6,6 +6,7 @@
 # and display semantics.
 
 const _NONMUTATING_PLOTS = (
+    (:plot, :plot!),
     (:lines, :lines!),
     (:scatter, :scatter!),
     (:scatterlines, :scatterlines!),
@@ -44,6 +45,30 @@ const _NONMUTATING_PLOTS = (
     (:crossbar, :crossbar!),
     (:waterfall, :waterfall!),
     (:pie, :pie!),
+    (:stephist, :stephist!),
+    (:qqplot, :qqplot!),
+    (:qqnorm, :qqnorm!),
+    (:fill_between, :fill_between!),
+    (:arc, :arc!),
+    (:streamplot, :streamplot!),
+    (:hexbin, :hexbin!),
+    (:dendrogram, :dendrogram!),
+    (:timeseries, :timeseries!),
+    (:rainclouds, :rainclouds!),
+    (:tricontour, :tricontour!),
+    (:tricontourf, :tricontourf!),
+    (:triplot, :triplot!),
+    (:voronoiplot, :voronoiplot!),
+    (:textlabel, :textlabel!),
+    (:tooltip, :tooltip!),
+    (:annotation, :annotation!),
+    (:pathtext, :pathtext!),
+    (:arrows3d, :arrows3d!),
+    (:voxels, :voxels!),
+    (:volumeslices, :volumeslices!),
+    (:contour3d, :contour3d!),
+    (:datashader, :datashader!),
+    (:plotlist, :plotlist!),
 )
 
 function _build_nonmutating_axis(gp::GridPosition, default_axis, axis::NamedTuple)
@@ -55,10 +80,19 @@ function _build_nonmutating_axis(gp::GridPosition, default_axis, axis::NamedTupl
     return default_axis(gp; axis...)
 end
 
-const _AXIS3_DEFAULT_PLOTS = (:surface, :wireframe)
+const _AXIS3_DEFAULT_PLOTS =
+    (:surface, :wireframe, :meshscatter, :arrows3d, :voxels, :volumeslices, :contour3d)
+# Lines and points with three coordinates get a 3D axis.
+_wants3d(args...) = false
+_wants3d(::AbstractVector{<:_P3}, args...) = true
+_wants3d(::AbstractVector, ::AbstractVector, ::AbstractVector) = true
+_wants3d(::AbstractVector{<:_P3}, ::AbstractVector, ::AbstractVector) = true
+_axis_for(D, ::Val{false}, args...) = D
+_axis_for(D, ::Val{true}, args...) = _wants3d(args...) ? Axis3 : D
 
 for (fn, fn!) in _NONMUTATING_PLOTS
-    default_ax = fn in _AXIS3_DEFAULT_PLOTS ? Axis3 : Axis
+    default_ax = fn in _AXIS3_DEFAULT_PLOTS ? :Axis3 :
+        :(_axis_for(Axis, Val($(fn in (:lines, :scatter, :plot))), args...))
     @eval begin
         @inline function $fn(
             gp::GridPosition,
@@ -80,6 +114,13 @@ for (fn, fn!) in _NONMUTATING_PLOTS
             ax = _build_nonmutating_axis(fig[1, 1], $default_ax, axis)
             plt = $fn!(ax, args...; kwargs...)
             return FigureAxisPlot(fig, ax, plt)
+        end
+        # Without an axis, plot into the newest one as Makie does.
+        @inline function $fn!(args::Vararg{Any, N}; kwargs...) where {N}
+            ax = current_axis()
+            (ax === nothing || N == 0 || args[1] isa Union{Axis, Axis3, PolarAxis}) &&
+                throw(MethodError($fn!, args))
+            return $fn!(ax, args...; kwargs...)
         end
     end
 end

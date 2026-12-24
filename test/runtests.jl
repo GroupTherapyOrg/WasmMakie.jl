@@ -13,7 +13,7 @@ end
 
 @testset "ops table (F-002)" begin
     ops = WasmMakie.CANVAS_OPS
-    @test length(ops) == 72
+    @test length(ops) == 75
     @test allunique([op.name for op in ops])
     # Only Float64, Int64, and WasmExternRef cross the WasmGC import boundary
     for op in ops
@@ -96,7 +96,7 @@ end
     write(specs_path, specs_json)
     checker = joinpath(@__DIR__, "js_glue_check.js")
     out = read(`node $checker $glue_path $specs_path`, String)
-    @test occursin("JS GLUE OK: 72 ops", out)
+    @test occursin("JS GLUE OK: 75 ops", out)
 end
 
 @testset "ctx duality (F-003)" begin
@@ -187,7 +187,7 @@ end
         `node -e "console.log(Object.keys(JSON.parse(process.argv[1])).length)" $specs`,
         String,
     )
-    @test strip(nops) == "72"
+    @test strip(nops) == "75"
 
     # Record a program exercising every conversion class, then replay it
     # through the REAL glue in node and assert the resulting canvas calls.
@@ -583,9 +583,10 @@ end
     @test l2.linestyle == WasmMakie.LINESTYLE_DASH
     @test l2.y[1] == sin(0.0) && l2.y[end] == sin(5.0)
 
-    # scatter!: third plot continues the cycle
+    # scatter!: every plot type counts its own colors (Makie `get_cycle_index!`)
     s1 = scatter!(ax, [1, 2, 3], [4, 5, 6])
-    @test s1.color == cycle_color(3)
+    @test s1.color == cycle_color(1)
+    @test lines!(Axis(fig[1, 2]), [1, 2], [1, 2]).color == cycle_color(1)
     @test s1.markersize == 9.0 && s1.marker == WasmMakie.MARKER_CIRCLE
     @test s1.strokewidth == 0.0
 
@@ -872,7 +873,14 @@ end
     ylims!(ax, (nothing, 4))
     @test WasmMakie.final_limits(ax) == (-2.0, 8.0, 0.9, 4.0)
     limits!(ax, (8, -2), (-1, 5))
-    @test WasmMakie.final_limits(ax) == (8.0, -2.0, -1.0, 5.0)
+    # High to low flips the axis and keeps the limits sorted (Makie axis.jl, `xlims!`).
+    @test WasmMakie.final_limits(ax) == (-2.0, 8.0, -1.0, 5.0)
+    @test ax.xreversed && !ax.yreversed
+    xlims!(ax, -2, 8)
+    @test !ax.xreversed
+    @test_throws ErrorException xlims!(ax, 3, 3)
+    @test_throws ErrorException Axis(Figure()[1, 1]; limits = (8, -2, nothing, nothing))
+    @test_throws ErrorException Axis3(Figure()[1, 1]; limits = (nothing, (2, 1), nothing))
     autolimits!(ax)
     @test WasmMakie.final_limits(ax) == (-0.5, 10.5, 0.9, 3.1)
 
@@ -912,8 +920,11 @@ end
     hb = hist!(axh, [0.1, 0.2, 0.2, 0.3, 0.45, 0.5, 0.5, 0.55, 0.7, 0.9]; bins = 8)
     @test hb.y == [1.0, 3.0, 0.0, 3.0, 1.0, 1.0, 0.0, 1.0]
     @test sum(hb.y) == 10.0
-    @test hb.width ≈ (nextfloat(0.9) - 0.1) / 8
-    @test hb.color[4] == 0.8 # patchcolor cycle alpha
+    # One width per bin (Makie stats/hist.jl:9)
+    @test length(hb.widths) == 8 && all(w -> w ≈ (nextfloat(0.9) - 0.1) / 8, hb.widths)
+    # patchcolor is the palette blended with the background: lerp(bg, c, 0.8) (Makie theming.jl:22)
+    patch1 = (0.2 .+ 0.8 .* cycle_color(1)[1:3]..., 1.0)
+    @test all(isapprox.(hb.color, patch1; atol = 1.0e-6))
 
     # errorbars/rangebars are segment pairs
     axe = Axis(Figure()[1, 1])
@@ -939,14 +950,17 @@ end
 @testset "wave-2 composites (R-003 partial)" begin
     ax = Axis(Figure()[1, 1])
     b = band!(ax, [0.0, 1.0], [0.0, 0.5], [1.0, 1.5])
-    @test b.color[4] == 0.8
+    @test b.color[4] == 1.0 # opaque blended palette (Makie theming.jl:22)
     @test WasmMakie.data_limits(b) == (0.0, 1.0, 0.0, 1.5)
 
     axp = Axis(Figure()[1, 1])
     pie!(axp, [1.0, 1.0, 2.0])
-    @test length(axp.polys) == 3
-    # half the circle for the weight-2 slice: center + 181 arc points
-    @test length(axp.polys[3].xs) == 182
+    # One poly plot with three slices. A slice has ceil(degrees) arc points and
+    # the center (Makie pie.jl:62)
+    @test length(axp.polys) == 1
+    @test axp.polys[1].separate
+    @test axp.polys[1].ring_starts == [1, 92, 183]
+    @test length(axp.polys[1].xs) == 182 + 181
     @test WasmMakie.data_limits(axp.polys[1])[1] >= -1.0
 
     axb = Axis(Figure()[1, 1])
@@ -954,14 +968,14 @@ end
     @test length(axb.polys) == 1    # one box
     @test length(axb.scatters) == 1 # 19 is an outlier (1.5 IQR fence)
     @test axb.scatters[1].y == [19.0]
-    @test length(axb.segments) == 1 # whiskers + median
+    @test length(axb.segments) == 2 # whiskers, and the median (Makie boxplot.jl:216, crossbar.jl:151)
     # box spans q25..q75 of [1..5,19]
     @test minimum(axb.polys[1].ys) == WasmMakie._quantile7([1.0, 2, 3, 4, 5, 19], 0.25)
 
     axv = Axis(Figure()[1, 1])
     violin!(axv, [1.0, 1, 1, 1, 1], [1.0, 2, 3, 4, 5])
     @test length(axv.polys) == 1
-    @test length(axv.polys[1].xs) == 400 # mirrored 200-point KDE
+    @test length(axv.polys[1].xs) == 402 # mirrored 200-point KDE closed at the center (Makie violin.jl:195)
     # body is symmetric about the group center
     @test abs((maximum(axv.polys[1].xs) - 1.0) - (1.0 - minimum(axv.polys[1].xs))) < 1.0e-9
 end
@@ -1025,18 +1039,21 @@ end
     # recipes build plots
     ax = Axis(Figure()[1, 1])
     contour!(ax, g, g, zr, Int64(n), Int64(n))
-    @test length(ax.lines) >= 5
+    # One lines plot, isolines separated by NaN, one color per level (Makie contours.jl)
+    @test length(ax.lines) == 1
+    @test count(isnan, ax.lines[1].x) >= 5
+    @test length(unique(ax.lines[1].colors)) == 5
     ax2 = Axis(Figure()[1, 1])
-    contourf!(ax2, g, g, zr, Int64(n), Int64(n); upsample = 2)
-    @test length(ax2.heatmaps) == 1
-    # band-midpoint quantization: every fine value is one of the midpoints
-    hm = ax2.heatmaps[1]
+    # Filled contours are one poly plot, a polygon group per band (Makie contourf.jl)
+    cf = contourf!(ax2, g, g, zr, Int64(n), Int64(n))
+    @test isempty(ax2.heatmaps) && length(ax2.polys) == 1
     zmin, zmax = extrema(zr)
-    bw = (zmax - zmin) / 10
-    for v in hm.values
-        rem = (v - zmin) / bw - 0.5
-        @test abs(rem - round(rem)) < 1.0e-9
-    end
+    @test cf.bands.edges ≈ collect(range(zmin, zmax; length = 11))
+    @test length(cf.bands.colors) == 10
+    @test all(isfinite, cf.xs) && all(isfinite, cf.ys)
+    # Its colorbar spans the bands
+    cb_cf = Colorbar(Figure()[1, 2], cf)
+    @test cb_cf.lo == Float32(zmin) && cb_cf.hi == Float32(zmax) && length(cb_cf.bands.colors) == 10
 end
 
 @testset "mesh rasterizer + surface (R-005)" begin
@@ -1231,8 +1248,9 @@ end
     r = RecordingCtx()
     render!(fig, r)
     @test length(r.commands) > 100
-    @test r.commands[1].op === :set_fill_rgba # background first
-    @test r.commands[2].op === :fill_rect
+    @test r.commands[1].op === :begin_frame
+    @test r.commands[2].op === :set_fill_rgba # background first
+    @test r.commands[3].op === :fill_rect
     @test any(
         c -> c.op === :fill_text_str || c.op === :fill_text_buf,
         r.commands,
@@ -1562,7 +1580,7 @@ function w005_contour()
         end
     end
     contour!(Axis(fig[1, 1]), xs, xs, z, Int64(9), Int64(9))
-    contourf!(Axis(fig[1, 2]), xs, xs, z, Int64(9), Int64(9); upsample = 2)
+    contourf!(Axis(fig[1, 2]), xs, xs, z, Int64(9), Int64(9))
     render!(fig, WasmCtx())
     return Int64(0)
 end
@@ -1801,7 +1819,7 @@ end
                         end
                     end
                     contour!(Axis(fig[1, 1]), xs, xs, z, Int64(9), Int64(9))
-                    contourf!(Axis(fig[1, 2]), xs, xs, z, Int64(9), Int64(9); upsample = 2)
+                    contourf!(Axis(fig[1, 2]), xs, xs, z, Int64(9), Int64(9))
                 end,
             ),
             (
@@ -2298,10 +2316,10 @@ end
 
 @testset "deterministic metric tables (T-004)" begin
     # table shape + face-level values straight from FreeType
-    @test length(WasmMakie.GLYPH_METRICS) == 5 * WasmMakie.METRIC_NCPS
-    @test length(WasmMakie.FACE_METRICS) == 5
+    @test length(WasmMakie.GLYPH_METRICS) == 9 * WasmMakie.METRIC_NCPS
+    @test length(WasmMakie.FACE_METRICS) == 9 # sans, DejaVu, serif
     @test WasmMakie.FACE_METRICS[1] ==
-        (0.947, 0.218, 1.165) # TGH (= axis TEXT_HEIGHT_RATIO)
+        (0.947, 0.218, 1.165) # TGH (the font of all figures without a theme)
 
     t = TableExtents()
     r = RecordingCtx()
@@ -2487,7 +2505,7 @@ k_cairo_parity_wasm() = k_cairo_parity_wasm_inner(WasmCtx())
     @test to_color("#1f77b4")[1] ≈ 0x1f / 255
     @test to_color("#00ff0080")[4] ≈ 0x80 / 255
     @test to_color((:steelblue, 0.4))[4] ≈ 0.4
-    @test to_color(:crimson)[1] > 0.8 && to_color(:gray50)[1] ≈ 0.5
+    @test to_color(:crimson)[1] > 0.8 && to_color(:gray50)[1] == 127 / 255
 
     # All 6 CairoMakie themes + set_theme! / with_theme
     @test theme_minimal().xgridvisible == false && theme_minimal().topspinevisible == false
@@ -3156,9 +3174,10 @@ end
     render!(fig_sup, r_sup)
     tp = _drawn_text_pairs(r_sup)
     @test !any(p -> occursin('^', p[1]), tp)
-    @test any(p -> p[1] == "−9" && isapprox(p[3], 0.7 * 14.0; atol = 0.05), tp) # Axis
-    @test any(p -> p[1] == "−9" && isapprox(p[3], 0.7 * 12.0; atol = 0.05), tp) # Colorbar
-    @test any(p -> p[1] == "−8" && isapprox(p[3], 0.7 * 14.0; atol = 0.05), tp) # Axis ytick
+    # Makie draws superscripts at 0.66 of the text size (basic_recipes/text.jl).
+    @test any(p -> p[1] == "−9" && isapprox(p[3], 0.66 * 14.0; atol = 0.05), tp) # Axis
+    @test any(p -> p[1] == "−9" && isapprox(p[3], 0.66 * 12.0; atol = 0.05), tp) # Colorbar
+    @test any(p -> p[1] == "−8" && isapprox(p[3], 0.66 * 14.0; atol = 0.05), tp) # Axis ytick
 
     # P0-2: font family enum codes align with S.fonts (:sans=0, :dejavu=1, :mono=2, :serif=3)
     @test WasmMakie.FONT_FAMILY_SANS == 0
@@ -3181,7 +3200,9 @@ end
     stack_src = read(joinpath(dirname(@__DIR__), "docs", "src", "routes", "stack", "index.jl"), String)
     @test !occursin("presenter.offscreen", stack_src)
     @test occursin("presenter.target", stack_src)
-    @test occursin("canvas2d_setup_hidpi", stack_src)
+    # The presenter sizes its own buffer, so the snippet must not size it a second time.
+    @test !occursin("canvas2d_setup_hidpi", stack_src)
+    @test occursin("presenter.present()", stack_src)
     @test occursin("canvas2d_load_fonts", stack_src)
     @test occursin("dart:", stack_src) && occursin("io:", stack_src)
 
@@ -3189,11 +3210,12 @@ end
     fig_cf = Figure(size = (260, 200))
     ax_cf = Axis(fig_cf[1, 1])
     z_cf = [0.0 -0.5 0.5; NaN 0.8 1.2; -0.8 0.1 0.9]
-    cf_hm = contourf!(ax_cf, [0.0, 1.0, 2.0], [0.0, 1.0, 2.0], z_cf; levels = [-1.0, -0.2, 0.3, 1.0], upsample = 2)
-    @test any(isnan, cf_hm.values)
+    cf_hm = contourf!(ax_cf, [0.0, 1.0, 2.0], [0.0, 1.0, 2.0], z_cf; levels = [-1.0, -0.2, 0.3, 1.0])
+    @test !isempty(cf_hm.xs) && all(isfinite, cf_hm.xs) && all(isfinite, cf_hm.ys)
+    @test minimum(cf_hm.ys) >= 1.0 # both cells touching the NaN stay empty
     r_cf = RecordingCtx()
     render!(fig_cf, r_cf)
-    @test any(c -> c.op === :draw_image_buf, r_cf.commands)
+    @test any(c -> c.op === :fill_nonzero || c.op === :fill_evenodd, r_cf.commands)
 
     # P0-4b: PLOT_SEGMENTS dash pattern is scaled once by linewidth (not lw^2)
     fig_seg = Figure(size = (240, 180))
@@ -3202,17 +3224,19 @@ end
     r_seg = RecordingCtx()
     render!(fig_seg, r_seg)
     dash_pushes = [c.fargs[1] for c in r_seg.commands if c.op === :dash_buf_push]
-    @test dash_pushes == [9.0, 3.0]
+    @test dash_pushes == [9.0, 9.0] # dash 3, gap 3 line widths (Makie conversions.jl `line_diff_pattern`)
 
     # P0-4c: render! transparent/translucent clearing + opaque fast-path
     fig_tr = Figure(size = (120, 90), backgroundcolor = :transparent)
     r_tr = RecordingCtx()
     render!(fig_tr, r_tr)
+    @test popfirst!(r_tr.commands).op === :begin_frame
     @test r_tr.commands[1].op === :clear_rect
     @test !any(c -> c.op === :fill_rect, r_tr.commands)
     fig_semi = Figure(size = (120, 90), backgroundcolor = (:white, 0.5))
     r_semi = RecordingCtx()
     render!(fig_semi, r_semi)
+    @test popfirst!(r_semi.commands).op === :begin_frame
     @test r_semi.commands[1].op === :clear_rect
     @test r_semi.commands[2].op === :set_fill_rgba && r_semi.commands[3].op === :fill_rect
 
@@ -3360,25 +3384,497 @@ end
 
     fig_s2d = Figure(size = (400, 300))
     ax_s2d = Axis(fig_s2d[1, 1]; limits = (1.0, 100.0, 0.0, 10.0), xscale = log10, yreversed = true)
-    t_s2d = WasmMakie._find_axis_transform(
-        0.0,
-        0.0,
-        fig_s2d.width,
-        fig_s2d.height,
-        fig_s2d.padding,
-        fig_s2d.layout,
-        fig_s2d.axes,
-        fig_s2d.axes3,
-        fig_s2d.colorbars,
-        fig_s2d.legends,
-        fig_s2d.labels,
-        fig_s2d.boxes,
-        fig_s2d.subgrids,
-        ax_s2d,
-    )[2]
+    t_s2d = WasmMakie._find_axis_transform(fig_s2d, ax_s2d)[2]
     px_test = WasmMakie.px_x(t_s2d, 10.0)
     py_test = WasmMakie.px_y(t_s2d, 3.5)
     dx_back, dy_back = screen_to_data(fig_s2d, ax_s2d, px_test, py_test)
     @test dx_back ≈ 10.0 && dy_back ≈ 3.5
 end
 
+
+@testset "points, rectangles and intervals" begin
+    p=Point2f(1,2)
+    @test p isa Point{2,Float32}
+    @test p+Vec2f(1,1)==Point2f(2,3)
+    @test p-Point2f(1)==(0,1)
+    @test 2p==(2,4)
+    @test p.*2==(2,4)
+    @test norm(Point2(3,4))==5
+    @test Point2f(0)==(0,0)
+    @test Vec3f(1,2,3)-Vec3f(1) isa Vec{3,Float32}
+    @test Point2(1,2.5) isa Point{2,Float64}
+    @test Point2f.([1,2],[3,4])==[Point2f(1,3),Point2f(2,4)]
+    @test Point{2,Float64}[(1,2)][1]==(1,2)
+    x,y=p
+    @test (x,y)==(1,2)
+    @test sum(p)==3
+    @test origin(Rect(0,1,2,3))==(0,1)
+    @test (0..1)[2]==1
+    @test Rect2f(Point2f(0),Vec2f(1,2)).h==2
+    @test cross(Vec3f(1,0,0),Vec3f(0,1,0))==(0,0,1)
+    @test Point2f((1,2))==p
+    @test Point3f(p,3)==(1,2,3)
+    @test Point2f(cos(1),sin(1)) isa Point2f
+    @test isnan(Point2f(NaN,1))
+    @test maximum(Rect2f([Point2f(0,0),Point2f(2,3)]))==(2,3)
+    @test sort([Point2f(2,1),p])[1]==p
+    @test Point2f[p, Point2d(3,4)][2]==(3,4)
+end
+
+"Canvas calls of a figure, by name."
+function drawn(fig)
+    r = RecordingCtx()
+    render!(fig, r)
+    return r.commands
+end
+count_ops(fig, name) = count(c -> c.op === name, drawn(fig))
+
+module PlotCases
+    const LOOSE = Dict{String, Float64}()
+    include(joinpath(@__DIR__, "..", "reftests", "plot_setup.jl"))
+end
+
+@testset "every figure of the comparison with CairoMakie draws" begin
+    @test length(PlotCases.CASES) >= 270
+    bad = String[]
+    for (name, ex) in PlotCases.CASES
+        try
+            r = RecordingCtx()
+            Base.invokelatest(render!, PlotCases.figure(PlotCases.W, ex), r)
+            length(r.commands) > 5 || push!(bad, "$name draws nothing")
+            k = findfirst(c -> !all(isfinite, c.fargs), r.commands)
+            k === nothing || push!(bad, "$name: $(r.commands[k].op) gets $(r.commands[k].fargs)")
+        catch err
+            push!(bad, "$name: $(first(sprint(showerror, err), 200))")
+        end
+    end
+    @test bad == String[]
+end
+
+@testset "lights, patterns, legends and marker sizes" begin
+    # Lights: the theme sets them, a list replaces them, one that is missing is off.
+    f = Figure()
+    s = LScene(f[1, 1]; show_axis = false)
+    l = getfield(s, :lights)
+    @test l.ambient == (0.45, 0.45, 0.45) && l.camera_relative
+    set_lights!(s, [DirectionalLight(:red, (0, 0, -1)), PointLight(:white, (0, 0, 0))])
+    @test l.ambient == (0.0, 0.0, 0.0) && l.color == (1.0, 0.0, 0.0) && !l.camera_relative
+    set_ambient_light!(s, :blue)
+    @test l.ambient == (0.0, 0.0, 1.0)
+    with_theme(; ambient = (0.1, 0.2, 0.3)) do
+        g = Figure()
+        @test getfield(Axis3(g[1, 1]), :lights).ambient == (0.1, 0.2, 0.3)
+    end
+
+    # Patterns
+    @test length(Pattern('x').dirs) == 2 && length(Pattern("/").dirs) == 1
+    @test_throws ArgumentError Pattern('?')
+    @test_throws ErrorException LinePattern(; width = [1, 2], direction = [(1, 0), (0, 1), (1, 1)])
+    f = Figure()
+    a = Axis(f[1, 1])
+    plain = count_ops(f, :clip_nonzero)
+    barplot!(a, 1:3, 1:3; color = Pattern('/'))
+    @test count_ops(f, :clip_nonzero) == plain + 3
+
+    # Markers in data units get smaller with distance.
+    f = Figure()
+    s = LScene(f[1, 1]; show_axis = false)
+    p = scatter!(s, [0.0, 3.0], [0.0, 3.0], [0.0, 3.0]; markerspace = :data, markersize = 0.5)
+    v = cameracontrols(s)
+    cam = WasmMakie._scene_camera(v, (0.0, 0.0, 0.0), (3.0, 3.0, 3.0), Rect2(0.0, 0.0, 400.0, 400.0), getfield(s, :lights))
+    sizes = WasmMakie._pixel_markers(cam, getfield(p, :plot), [0.0, 3.0]).markersizes
+    @test sizes[2] > 1.5 * sizes[1] > 5 # the camera is on the side of (3, 3, 3)
+
+    # Legend entries take changes and pictures.
+    f = Figure()
+    a = Axis(f[1, 1])
+    lines!(a, 1:3, 1:3; label = "a" => (; linewidth = 7))
+    heatmap!(a, [1.0 2.0; 3.0 4.0]; label = "heat")
+    axislegend(a)
+    @test any(c -> c.op === :set_line_width && c.fargs == [7.0], drawn(f))
+    @test count(c -> occursin("fill_text", String(c.op)), drawn(f)) >= 2
+end
+
+@testset "live pages load the fonts and redraw the first frame" begin
+    glue = WasmMakie.live_js_glue()
+    @test startswith(glue, js_glue())
+    @test count("data:font/woff2", glue) == 2 # regular and bold
+    @test sizeof(glue) - sizeof(js_glue()) < 60_000
+    dir = mktempdir()
+    write(joinpath(dir, "glue.js"), glue)
+    out = read(`node $(joinpath(@__DIR__, "late_fonts_check.js")) $(joinpath(dir, "glue.js"))`, String)
+    @test occursin("LATE FONTS OK", out)
+end
+
+@testset "triangulation and Voronoi cells, by brute force" begin
+    function mixed(n, s) # repeatable numbers
+        out = Float64[]
+        for _ in 1:n
+            s = (s * 16807) % 2147483647
+            push!(out, s / 2147483647)
+        end
+        return out
+    end
+    turn(a, b, c) = (b[1] - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (b[2] - a[2])
+    area(c) = sum(c[i][1] * c[i % end + 1][2] - c[i % end + 1][1] * c[i][2] for i in eachindex(c)) / 2
+    for (n, seed) in ((3, 7), (4, 3), (10, 1), (60, 5), (400, 9))
+        q = mixed(2n, seed)
+        x, y = q[1:2:end], q[2:2:end]
+        pts = collect(zip(x, y))
+        t = triangulate(x, y)
+        tris = [t.tri[k:(k + 2)] for k in 1:3:length(t.tri)]
+        @test length(tris) == 2n - 2 - length(t.hull)
+        @test all(k -> turn(pts[k[1]], pts[k[2]], pts[k[3]]) > 0, tris)
+        @test sum(k -> turn(pts[k[1]], pts[k[2]], pts[k[3]]) / 2, tris) ≈ area(pts[t.hull])
+        @test all(e -> t.half[e] == 0 || t.half[t.half[e]] == e, eachindex(t.half))
+        n < 100 && @test all(tris) do k # no point inside the circle of a triangle
+            c = WasmMakie._circumcenter(pts[k[1]]..., pts[k[2]]..., pts[k[3]]...)
+            r = hypot(x[k[1]] - c[1], y[k[1]] - c[2])
+            all(p -> hypot(p[1] - c[1], p[2] - c[2]) >= r * (1 - 1.0e-9), pts)
+        end
+        cells = [WasmMakie._cut_to_box(c, (-0.1, 1.1, -0.1, 1.1)) for c in WasmMakie._voronoi_cells(t, 100.0)]
+        @test sum(abs ∘ area, cells) ≈ 1.44 atol = 1.0e-6
+        @test all(1:n) do i # the middle of a cell is closest to its own point
+            c = WasmMakie._centroid(cells[i])
+            argmin([hypot(c[1] - p[1], c[2] - p[2]) for p in pts]) == i
+        end
+        z = sin.(4x) .* cos.(3y)
+        @test all(r -> r[1] == r[end], WasmMakie._region_rings(t, z, 0.2))
+        whole = WasmMakie._region_rings(t, z, -9.0)
+        @test length(whole) == 1 && length(whole[1]) == length(t.hull) + 1
+    end
+    grid = [(i, j) for i in 1.0:6 for j in 1.0:5] # every square has a tie
+    @test length(triangulate(grid).tri) == 3 * 2 * 5 * 4
+end
+
+module MoreCases # units and strings from other packages
+    using WasmMakie, Dates, Unitful
+    import LaTeXStrings
+    import WasmMakie.SpecApi as S
+end
+
+@testset "units on the axes" begin
+    U = MoreCases.Unitful
+    m, km, s = U.m, U.km, U.s
+    words(f) = [c.sargs[1] for c in (r = RecordingCtx(); render!(f, r); r.commands) if !isempty(c.sargs)]
+    # Data in different units shares one axis: 1 km sits at 1000 m.
+    f = Figure()
+    ax = Axis(f[1, 1])
+    scatter!(ax, [1.0, 2.0] .* m, [1.0, 2.0])
+    scatter!(ax, [1.0] .* km, [1.0])
+    a, b = ax.scatters
+    @test b.x[1] ≈ 1000 * a.x[1]
+    # A unit next to plain numbers or next to another kind of unit is an error.
+    @test_throws Exception scatter!(ax, [1.0] .* s, [1.0])
+    # The unit is written once on the axis, or left out on request.
+    f = Figure()
+    scatter(f[1, 1], 1:4, [0.01, 0.02, 0.03, 0.04] .* km)
+    @test any(w -> occursin("m", w), words(f))
+    f = Figure()
+    ax = Axis(f[1, 1]; dim2_conversion = WasmMakie.UnitfulConversion(m; units_in_label = false))
+    scatter!(ax, 1:4, [0.01, 0.02, 0.03, 0.04] .* km)
+    @test "10" in words(f) && !any(w -> occursin("m", w), words(f))
+    # Periods from Dates work the same way.
+    f = Figure()
+    Day = MoreCases.Day
+    lines(f[1, 1], Day(1):Day(1):Day(10), 1:10)
+    @test !isempty(words(f))
+    # Limits take units too.
+    ax = Axis(Figure()[1, 1])
+    lines!(ax, [1.0, 2.0] .* m, [1.0, 2.0])
+    xlims!(ax, 0km, 1km)
+    @test WasmMakie.resolve_axis(ax).xmax ≈ 1000 * ax.lines[1].x[1]
+end
+
+@testset "LaTeXStrings and the LaTeX theme" begin
+    f = Figure()
+    ax = Axis(f[1, 1]; title = MoreCases.LaTeXStrings.L"x^2")
+    @test ax.title == Axis(Figure()[1, 1]; title = L"x^2").title
+    faces(f) = (r = RecordingCtx(); render!(f, r); WasmMakie._serif_faces(r.commands))
+    plain = Figure()
+    lines(plain[1, 1], 1:3, 1:3; axis = (title = "Title",))
+    tex = with_theme(theme_latexfonts()) do
+        f = Figure()
+        lines(f[1, 1], 1:3, 1:3; axis = (title = "Title",))
+        f
+    end
+    @test faces(plain) == (false, false, false, false)
+    @test faces(tex) == (true, true, false, false)
+    # Only figures that use the font bring it along, and only the faces they need.
+    @test !occursin("WasmMakie Modern\",\"weight", html_snippet(plain))
+    page = html_snippet(tex)
+    @test count("\"family\":\"WasmMakie Modern\"", page) == 2
+    @test count("\"family\":\"WasmMakie Heros\"", page) == 4
+    more = html_snippet(tex; fonts = :extra)
+    @test count("\"family\":\"WasmMakie Modern\"", more) == 2 && !occursin("\"family\":\"WasmMakie Heros\"", more)
+    @test !occursin("\"family\":", html_snippet(tex; fonts = false))
+    @test_throws ErrorException html_snippet(tex; fonts = :other)
+    @test count("data:font/woff2", WasmMakie.live_js_glue(; serif = true)) == 5
+    # Text is measured with the font it is drawn in.
+    serif, sans = WasmMakie.FontSpec(3, 400, 0), WasmMakie.FontSpec(0, 400, 0)
+    @test WasmMakie._text_box("ab\ncd", 10.0, sans)[2] ≈ 23.3
+    @test WasmMakie._text_box("ab\ncd", 10.0, serif)[2] ≈ 22.0
+    @test WasmMakie._string_advance_width("a", 10.0, serif) < WasmMakie._string_advance_width("a", 10.0, sans)
+end
+
+@testset "datashader and Resampler" begin
+    pts = [Point2f(x, y) for (x, y) in ((0, 0), (0, 0), (0, 0), (1, 1), (0.5, 0.5))]
+    cloud = WasmMakie.PointCloud
+    f = Figure(size = (300, 300))
+    ax = Axis(f[1, 1])
+    p = datashader!(ax, pts; async = false)
+    c = p.shade[1]
+    @test c isa cloud
+    n = WasmMakie._aggregate(c, 0.0, 1.0, 0.0, 1.0, Int64(3), Int64(3))
+    @test sum(n) == 5 && sort(filter(>(0), n)) == [1, 1, 3]
+    # Points outside the view are not counted.
+    @test sum(WasmMakie._aggregate(c, 0.4, 0.6, 0.4, 0.6, Int64(3), Int64(3))) == 1
+    # Equalizing keeps the order and fills 0 to 1.
+    e = equalize_histogram([0.0 1.0; 5.0 100.0])
+    @test issorted(vec([0.0 1.0; 5.0 100.0])[sortperm(vec(e))])
+    @test_throws ErrorException Colorbar(f[1, 2], p)
+    # Each named group gets an entry in the legend.
+    f = Figure()
+    ax = Axis(f[1, 1])
+    datashader!(ax, ["a", "b", "a"], pts[1:3]; async = false)
+    r = RecordingCtx()
+    axislegend(ax)
+    render!(f, r)
+    @test ["a", "b"] ⊆ [c.sargs[1] for c in r.commands if !isempty(c.sargs)]
+    # A large picture is made smaller, a small one is left alone.
+    ax = Axis(Figure()[1, 1])
+    big = heatmap!(ax, Resampler([Float64(i + j) for i in 1:900, j in 1:700]; max_resolution = 100))
+    small = heatmap!(ax, Resampler([1.0 2.0; 3.0 4.0]))
+    @test length(big.values) <= 100 * 100 && length(small.values) == 4
+end
+
+@testset "figures described as values" begin
+    S = MoreCases.S
+    a = S.Axis(plots = [S.Lines(1:3, 1:3), S.Scatter(1:3, 1:3; color = :red)], title = "A")
+    b = S.Axis(plots = [S.Lines(1:9, 1:9)])
+    f = plot(S.GridLayout([a b]; xaxislinks = [a, b])).figure
+    ax = contents(f[1, 1])[1]
+    @test ax.title == "A" && length(ax.lines) == length(ax.scatters) == 1
+    @test ax.link_x_group == contents(f[1, 2])[1].link_x_group != 0
+    ax = Axis(Figure()[1, 1])
+    plotlist!(ax, [S.Lines(1:3, 1:3), S.BarPlot(1:3, 1:3)])
+    @test length(ax.lines) == length(ax.bars) == 1
+end
+
+@testset "plots change after they are made" begin
+    f = Figure()
+    ax = Axis(f[1, 1])
+    drawn() = (r = RecordingCtx(); render!(f, r); r.commands)
+    l = lines!(ax, 1:3, 1:3)
+    l.color = :red
+    l.linewidth = 7
+    @test any(c -> c.op === :set_line_width && c.fargs == [7.0], drawn())
+    @test any(c -> c.op === :set_stroke_rgba && c.fargs == [255.0, 0.0, 0.0, 1.0], drawn())
+    l[2] = [3, 2, 9]
+    @test l[2] == [3, 2, 9] && WasmMakie.resolve_axis(ax).ymax > 9
+    l[1] = [Point2f(0, 0), Point2f(5, 5)]
+    @test length(l.x) == 2
+    s = scatter!(ax, 1:3, 1:3; color = 1:3)
+    update!(s; color = (:blue, 0.5), markersize = [5, 10, 15], marker = :rect)
+    @test s.markersizes == [5, 10, 15]
+    s.color = [1.0, 5.0, 9.0]
+    s.colormap = [:black, :white]
+    s.colorrange = (1, 9)
+    greys = [c.fargs[1:3] for c in drawn() if c.op === :set_fill_rgba]
+    @test [0.0, 0.0, 0.0] in greys && [255.0, 255.0, 255.0] in greys
+    t = text!(ax, 1, 1; text = "old")
+    t.text = "new"
+    words = [c.sargs[1] for c in drawn() if !isempty(c.sargs)]
+    @test "new" in words && !("old" in words)
+    @test_throws Exception (l.no_such_thing = 1)
+end
+
+@testset "3D scenes: zoom and turn the camera" begin
+    f = Figure()
+    ax = LScene(f[1, 1]; show_axis = false)
+    lines!(ax, [0.0, 1.0], [0.0, 0.0], [0.0, 1.0])
+    ends() = (r = RecordingCtx(); render!(f, r); [c.fargs for c in r.commands if c.op in (:move_to, :line_to) && length(c.fargs) == 2])
+    span(p) = maximum(q -> q[2], p) - minimum(q -> q[2], p)
+    before, start = span(ends()), ends()
+    zoom!(ax, 0.5)
+    @test span(ends()) > 1.5 * before
+    center!(ax)
+    @test span(ends()) ≈ before
+    rotate_cam!(ax, 0.0, 0.5, 0.0)
+    @test ends() != start
+end
+
+function _after_host_kernel()::Nothing
+    fig = Figure(size = (200, 150))
+    lines!(Axis(fig[1, 1]), [1.0, 2.0], [1.0, 2.0])
+    render!(fig, WasmCtx())
+    return nothing
+end
+
+@testset "a compiled figure does not carry what the host drew" begin
+    v = 0.12345678912345
+    host = Figure()
+    heatmap!(Axis(host[1, 1]), fill(v, 300, 300))
+    render!(host, RecordingCtx())
+    @test current_figure() === host
+    bytes = WasmMakie.compile_figure(_after_host_kernel, (); optimize = false)
+    @test findfirst(collect(reinterpret(UInt8, fill(v, 8))), bytes) === nothing
+    @test length(bytes) < 3_000_000
+    @test current_figure() === host
+end
+
+@testset "markers without a size or a direction are left out" begin
+    f = Figure()
+    scatter!(Axis(f[1, 1]), 1:4, 1:4; marker = :utriangle, rotation = [0.3, NaN, 0.2, 0], markersize = [20, 20, NaN, 0])
+    r = RecordingCtx()
+    render!(f, r)
+    @test all(c -> all(isfinite, c.fargs), r.commands)
+end
+
+@testset "settings for each part of a plot" begin
+    red, green, blue = (1.0, 0.0, 0.0, 1.0), (0.0, 128 / 255, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)
+    ax = Axis(Figure()[1, 1])
+    p = scatter!(ax, 1:3, 1:3; strokewidth = [2, 5, 9], strokecolor = [:red, :green, :blue])
+    @test getfield(p, :style).outlines == [red, green, blue]
+    @test getfield(p, :style).outline_widths == [2, 5, 9]
+    # the outline of a shape fades with `alpha`, that of a marker does not
+    @test barplot!(ax, 1:2, 1:2; alpha = 0.5, strokecolor = :red).strokecolor == (1.0, 0.0, 0.0, 0.5)
+    @test scatter!(ax, 1:2, 1:2; alpha = 0.5, strokecolor = :red).strokecolor == red
+    # numbers as outline colors have a range and a colormap of their own
+    b = barplot!(ax, 1:2, 1:2; color = [1, 2], colorrange = (0, 9), strokecolor = [5, 6])
+    o = getfield(b, :style).outlines
+    @test o == getfield(barplot!(ax, 1:2, 1:2; strokecolor = [0, 1]), :style).outlines
+    @test o[1] != o[2]
+    q = band!(ax, 1:3, 1:3, 2:4; strokewidth = 2, strokecolor = [:red, :green, :blue])
+    @test getfield(q, :style).outlines == [red, green, blue]
+    t = bracket!(ax, [1, 2], [1, 1], [2, 3], [1, 1]; text = ["a", "b"], textcolor = [:red, :blue], offset = [0, 10])
+    @test t.textcolors == [red, blue]
+    @test t.offsets == [0, 10]
+end
+
+@testset "limits given to a density or a contour plot" begin
+    ax = Axis(Figure()[1, 1])
+    # nothing is drawn outside `boundary`, and what lies beyond it is dropped
+    d = density!(ax, [1.0, 1.0, 2.0, 3.0, 9.0]; boundary = (1, 4))
+    @test extrema(d.x) == (1, 4)
+    @test all(isfinite, d.y)
+    m = [1.0 + i * j for i in 1:5, j in 1:5]
+    a = contourf!(ax, 1:5, 1:5, m; levels = 4)
+    b = contourf!(ax, 1:5, 1:5, m; levels = 4, colorrange = (5, 15))
+    @test a.bands.edges == b.bands.edges == range(2, 26, 5)
+    @test a.bands.colors != b.bands.colors
+    # the levels have equal steps on the color scale (Makie `calculate_contourf`)
+    @test contourf!(ax, 1:5, 1:5, m; levels = 4, colorscale = log10).bands.edges ≈ range(log10(2), log10(26), 5)
+end
+
+@testset "a polygon with one color for every corner" begin
+    faces = Int64[]
+    x, y = [0.0, 4.0, 4.0, 2.0, 0.0], [0.0, 0.0, 4.0, 1.0, 4.0] # one corner points inward
+    for order in (1:5, 5:-1:1)
+        empty!(faces)
+        px, py = x[order], y[order]
+        WasmMakie._cut_ears!(faces, px, py, Int64(1), Int64(5))
+        @test length(faces) == 9
+        area = 0.0
+        for k in 1:3:9
+            a, b, c = faces[k], faces[k + 1], faces[k + 2]
+            s = ((px[b] - px[a]) * (py[c] - py[a]) - (py[b] - py[a]) * (px[c] - px[a])) / 2
+            @test s > 0
+            area += s
+        end
+        @test area ≈ 10
+    end
+end
+
+@testset "what follows a dashed line is not dashed" begin
+    for call in (
+            ax -> scatterlines!(ax, 1:3, 1:3; color = 1:3, linestyle = :dash, strokewidth = 3),
+            ax -> scatterlines!(ax, 1:3, 1:3; linestyle = :dash, strokewidth = 3),
+            ax -> stem!(ax, 1:3, 1:3; color = 1:3, stemlinestyle = :dot, strokewidth = 3),
+        )
+        f = Figure()
+        call(Axis(f[1, 1]))
+        r = RecordingCtx()
+        render!(f, r)
+        dashed = false
+        was_dashed = false
+        for c in r.commands
+            if c.op === :set_line_dash_buf
+                dashed = was_dashed = true
+            elseif c.op === :set_line_dash4
+                dashed = c.iargs[1] > 0
+            elseif c.op === :arc
+                @test !dashed
+            end
+        end
+        @test was_dashed
+    end
+end
+
+@testset "outlines of letters used as markers" begin
+    function strokes(w)
+        f = Figure()
+        scatter!(Axis(f[1, 1]), 1:3, 1:3; marker = 'a', markersize = 30, strokewidth = w, rotation = [0, 1, 2])
+        r = RecordingCtx()
+        render!(f, r)
+        return count(c -> c.op === :stroke_text_str, r.commands)
+    end
+    @test strokes(0) == 0
+    @test strokes(2) == 3
+end
+
+@testset "contour plots blend a colormap where two steps meet" begin
+    # Makie: sample_color(to_colormap(cgrad([:red, :blue], 2; categorical = true)), t, (0, 1))
+    steps = WasmMakie.to_colormap_spec(cgrad([:red, :blue], 2; categorical = true))
+    spec = WasmMakie._blended_steps(steps)
+    for (t, c) in (0.4 => (1.0, 0.0, 0.0, 1.0), 0.5 => (0.5, 0.0, 0.5, 1.0), 1.0 => (0.0, 0.0, 1.0, 1.0))
+        @test all(isapprox.(sample_colormap(spec, t), c; atol = 1.0e-9))
+    end
+    @test sample_colormap(steps, 0.5) == (0.0, 0.0, 1.0, 1.0) # other plots take the nearest step
+end
+
+@testset "a stretched marker keeps an even outline" begin
+    f = Figure()
+    scatter!(Axis(f[1, 1]), 1:2, 1:2; marker = :utriangle, markersize = (60, 20), strokewidth = 5)
+    r = RecordingCtx()
+    render!(f, r)
+    @test !any(c -> c.op === :scale_xy && abs(c.fargs[1]) != abs(c.fargs[2]), r.commands) # a stretched canvas would stretch the outline too
+end
+
+@testset "3D plots are clipped to their axis, with the ticks behind them" begin
+    f = Figure()
+    scatter!(Axis3(f[1, 1]; xtickwidth = 7, ytickwidth = 7, ztickwidth = 7), 1:3, 1:3, 1:3; markersize = 4, markerspace = :data)
+    r = RecordingCtx()
+    render!(f, r)
+    clip = findfirst(c -> c.op === :clip_nonzero, r.commands)
+    marker = findfirst(c -> c.op === :arc, r.commands)
+    ticks = findlast(c -> c.op === :set_line_width && c.fargs[1] == 7.0, r.commands)
+    @test ticks < clip < marker
+end
+
+@testset "boxes around plots" begin
+    # Makie: boundingbox(p) for the same calls
+    f = Figure()
+    ax = Axis(f[1, 1])
+    p = lines!(ax, 1:3, [2, 5, 1])
+    @test boundingbox(p) == Rect3f(1, 1, 0, 2, 4, 0)
+    translate!(p, 1, 2, 0)
+    scale!(p, 2, 1, 1)
+    @test boundingbox(p) == Rect3f(3, 3, 0, 4, 4, 0)
+    @test boundingbox(ax) == boundingbox(p)
+    b = boundingbox(hspan!(ax, 1, 2))
+    @test isnan(b.origin[1]) && b.origin[2] == 1.0 && b.widths[2] == 1.0
+    ax3 = Axis3(f[1, 2])
+    q = scatter!(ax3, 1:3, 1:3, 4:6)
+    @test boundingbox(q) == boundingbox(ax3) == Rect3f(1, 1, 4, 2, 2, 2)
+end
+
+@testset "adding lights" begin
+    ax = LScene(Figure()[1, 1])
+    set_lights!(ax, [AmbientLight(:gray)])
+    push_light!(ax, DirectionalLight(:red, (1, 0, 0)))
+    @test getfield(ax, :lights).color == (1.0, 0.0, 0.0)
+    push_light!(ax, DirectionalLight(:blue, (1, 0, 0)))
+    @test getfield(ax, :lights).color == (1.0, 0.0, 0.0) # CairoMakie draws the first one
+    @test_throws ErrorException push_light!(ax, AmbientLight(:red))
+end

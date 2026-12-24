@@ -43,6 +43,21 @@ Modifications Applied (2026-12-05, WasmMakie v0.3.3):
   - Converted OpenType CFF container to WOFF2 (Brotli compression) and dropped DSIG.
   - Dropped original unsubsetted TeXGyreHerosMakie-*.otf files from assets/fonts/.
 
+WasmMakie Modern (2026-12-24)
+-----------------------------
+Derived in the same way from New Computer Modern (Copyright Antonis Tsolomitis,
+GUST Font License), as shipped with MathTeXEngine.jl 0.6.9:
+
+  NewCMMath-Regular.otf                  WasmMakieModern-Regular.woff2
+  NewCM10-Bold.otf                       WasmMakieModern-Bold.woff2
+  NewCM10-Italic.otf                     WasmMakieModern-Italic.woff2
+  NewCM10-BoldItalic.otf                 WasmMakieModern-BoldItalic.woff2
+
+  - Family name `WasmMakie Modern`, PostScript names `WasmMakieModern-*`.
+  - Made by `reftests/gen_serif_fonts.py`, which lists the characters that are kept.
+  - Kept the `tnum`, `kern` and `liga` features; dropped hinting; packed as WOFF2.
+  - Sent only with figures that use this font.
+
 Unmodified Opt-In Font File:
   - assets/fonts/DejaVuSans.ttf (unmodified; excluded from default `html_snippet`
     and `font_faces_json()` payloads, enabled only when `full_fonts = true`).

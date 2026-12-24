@@ -330,8 +330,27 @@ function _scientific_label_precision(xs)
     return _plain_label_precision(ys)
 end
 
+"`a * b`. In wasm Julia's general `string` with many arguments takes a lot of code."
+function _cat(a::String, b::String)::String
+    n = ncodeunits(a)
+    out = Vector{UInt8}(undef, n + ncodeunits(b))
+    for i in 1:n
+        out[i] = codeunit(a, i)
+    end
+    for i in 1:ncodeunits(b)
+        out[n + i] = codeunit(b, i)
+    end
+    return String(out)
+end
+
+_word(s::String)::String = s
+_word(s::Symbol)::String = String(s)
+_word(x)::String = string(x)
+"The text `before`, `value`, `after`."
+_msg(before::String, value, after::String = "")::String = _cat(_cat(before, _word(value)), after)
+
 _replace_leading_hyphen(s::AbstractString) = startswith(s, '-') ?
-    MINUS_SIGN * SubString(s, 2) :
+    _cat(MINUS_SIGN, String(SubString(s, 2))) :
     String(s)
 
 function _format_plain_label(x::AbstractFloat, precision::Integer; minus_sign::Bool = true)
@@ -465,9 +484,9 @@ function format_ticks_auto(xs::AbstractArray{<:AbstractFloat})
             base, exponent = p
             base_clean = can_strip ? _strip_trailing_zeros(base) : base
             exp_str = exponent < 0 ?
-                MINUS_SIGN * string(-exponent) :
+                _cat(MINUS_SIGN, string(-exponent)) :
                 string(exponent)
-            push!(out, TickLabel(base_clean * "×10", exp_str))
+            push!(out, TickLabel(_cat(base_clean, "×10"), exp_str))
         end
     end
     return out

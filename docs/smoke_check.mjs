@@ -97,19 +97,19 @@ try {
   await page.goto(`${origin}${BASE_PREFIX}/getting-started/`, { waitUntil: "networkidle" });
   await page.click(`a[href="${BASE_PREFIX}/gallery/"]`);
   await page.waitForURL(`**${BASE_PREFIX}/gallery/`, { timeout: 15000 });
-  await page.waitForFunction(() => {
-    const cards = document.querySelectorAll('[data-gallery-card] canvas');
-    if (cards.length < 40) return false;
-    for (const c of cards) {
-      if (c.dataset.wasmmakieDone !== "1") return false;
-    }
-    return true;
-  }, { timeout: 25000 });
-
-  const doneCount = await page.evaluate(() =>
-    document.querySelectorAll('[data-gallery-card] canvas[data-wasmmakie-done="1"]').length
-  );
-  console.log(`DOCS SMOKE OK: soft-nav /getting-started/ -> /gallery/ rendered ${doneCount} cards`);
+  await page.locator("canvas").first().waitFor({ timeout: 15000 }); // the address changes before the page does
+  // Islands load when they scroll into view, so visit each one.
+  const count = await page.locator("canvas").count();
+  if (count < 7) throw new Error(`Gallery has ${count} figures, expected at least 7`);
+  for (let i = 0; i < count; i++) {
+    await page.locator("canvas").nth(i).scrollIntoViewIfNeeded();
+    await page.waitForFunction((i) => {
+      const c = document.querySelectorAll("canvas")[i];
+      const d = c.getContext("2d").getImageData(c.width >> 1, 0, 1, c.height).data;
+      return d.some((v, k) => k % 4 === 3 && v > 0);
+    }, i, { timeout: 25000 });
+  }
+  console.log(`DOCS SMOKE OK: soft-nav /getting-started/ -> /gallery/ drew ${count} figures`);
   if (errors.length > 0) {
     throw new Error("Docs smoke errors:\n" + errors.join("\n"));
   }

@@ -1,6 +1,4 @@
-# Orbit3DLorenz.jl: Interactive 3D Lorenz Strange Attractor @island.
-# Integrates the Lorenz ODE directly in WasmGC and renders a per-vertex
-# colormapped 3D trajectory with scatter! endpoints inside Axis3.
+# Orbit3DLorenz.jl: the Lorenz attractor. Drag to rotate, scroll to zoom.
 
 import WasmMakie as WM
 using WasmMakie: lines!, scatter!
@@ -8,13 +6,13 @@ using WasmMakie: lines!, scatter!
 function _build_orbit3d_lorenz(az_deg::Int64, el_deg::Int64, zoom_pct::Int64, rho_i::Int64)
     az = Float64(az_deg) * 0.017453292519943295
     el = Float64(el_deg) * 0.017453292519943295
-    zm = Float64(zoom_pct) / 100.0
+    zm = 100.0 / Float64(zoom_pct)
     rho = Float64(rho_i)
 
     fig = WM.Figure(size = (880.0, 480.0))
     ax = WM.Axis3(
         fig[1, 1];
-        title = "Lorenz Strange Attractor (3D ODE in WasmGC)",
+        title = "Lorenz attractor",
         xlabel = "x",
         ylabel = "y",
         zlabel = "z",
@@ -96,8 +94,8 @@ end
             ),
             Span(
                 :class =>
-                    "pointer-events-none absolute top-3 right-3 wm-badge bg-white/90 text-[var(--text-2)]",
-                "Drag to orbit · Scroll to zoom",
+                    "pointer-events-none absolute top-3 right-3 wm-badge bg-white/90 text-slate-600",
+                "Drag to rotate · Scroll to zoom",
             ),
         ),
         Div(

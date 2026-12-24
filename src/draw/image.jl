@@ -6,25 +6,19 @@
 # The fast path blits via the buffered-image protocol; orientation is handled
 # by the (possibly negative) w/h scale, mirroring Cairo's negative-scale blit.
 
+_byte(v::Float64)::Float64 = Float64(round(Int64, 255.0 * min(max(v, 0.0), 1.0)))
+
 @inline function _push_img_pixel!(ctx, p::NTuple{4, Float64})
-    img_buf_push_rgba(
+    img_buf_push(
         ctx,
-        round(Int64, 255.0 * p[1]),
-        round(Int64, 255.0 * p[2]),
-        round(Int64, 255.0 * p[3]),
-        round(Int64, 255.0 * p[4]),
+        _byte(p[1]) + 256.0 * _byte(p[2]) + 65536.0 * _byte(p[3]) + 1.6777216e7 * _byte(p[4]),
     )
     return nothing
 end
 
-@inline function _push_img_pixel!(ctx, p::UInt32)
-    img_buf_push_rgba(
-        ctx,
-        Int64((p >> 16) & UInt32(0xff)),
-        Int64((p >> 8) & UInt32(0xff)),
-        Int64(p & UInt32(0xff)),
-        Int64((p >> 24) & UInt32(0xff)),
-    )
+@inline function _push_img_pixel!(ctx, p::UInt32) # ARGB
+    rgba = (p & 0xff00ff00) | ((p >> 16) & 0x000000ff) | ((p & 0x000000ff) << 16)
+    img_buf_push(ctx, Float64(rgba))
     return nothing
 end
 

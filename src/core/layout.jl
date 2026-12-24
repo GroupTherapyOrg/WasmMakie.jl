@@ -1,24 +1,23 @@
-# VENDORED (translated subset) from GridLayoutBase v0.9.2 — src/gridlayout.jl
-# (compute_rowcols + compute_col_row_sizes solver math). License: MIT.
-#
-# WASM-DIVERGENCE (the plan's anticipated split): the solver MATH is
-# translated; the Observable/LayoutObservables protocol around it is replaced
-# by plain arguments. Supported subset: Inside and Outside(padding) align
-# modes, Fixed/Relative/Auto sizes (Auto with weights), Fixed added gaps,
-# full protrusion negotiation. Mixed alignmode, Aspect sizes, and
-# equalprotrusiongaps are out of scope until the reference burn-down needs
-# them. Parity vs live GridLayoutBase is asserted through Makie figures in
-# CanvasMakie's tests.
+# Size specs and protrusions shared by the grid solver and the blocks
+# (GridLayoutBase's `ContentSize` and `RectSides`).
 
 const SIZE_AUTO = Int64(0)
 const SIZE_FIXED = Int64(1)
 const SIZE_RELATIVE = Int64(2)
+const SIZE_ASPECT = Int64(3)
+const SIZE_FILL = Int64(4) # block sizes only: `width = nothing`
+const SIZE_UNSET = Int64(5) # per-gap overrides: use the grid's default gap
 
-"Fixed(px) / Relative(fraction) / Auto(weight) — GridLayoutBase's ContentSize as a tagged union."
+"""
+Track size as a tagged union: Fixed(px), Relative(fraction), Auto(weight) or
+Aspect(index, ratio).
+"""
 struct SizeSpec
     kind::Int64
-    value::Float64 # px for FIXED, fraction for RELATIVE, weight for AUTO
+    value::Float64 # px, fraction, weight or ratio
+    index::Int64 # ASPECT: track it follows; AUTO: 1 = ignore the content's size
 end
+SizeSpec(kind::Int64, value::Float64) = SizeSpec(kind, value, Int64(0))
 auto_size() = SizeSpec(SIZE_AUTO, 1.0)
 fixed_size(px::Float64) = SizeSpec(SIZE_FIXED, px)
 relative_size(f::Float64) = SizeSpec(SIZE_RELATIVE, f)
@@ -32,158 +31,73 @@ struct Protrusions
 end
 Protrusions() = Protrusions(0.0, 0.0, 0.0, 0.0)
 
-# Translated from GridLayoutBase compute_col_row_sizes (one axis).
-function _sizes_1d(space::Float64, specs::Vector{SizeSpec})
-    n = length(specs)
-    out = Vector{Float64}(undef, n)
-    fixed_sum = 0.0
-    rel_sum = 0.0
-    auto_weight_sum = 0.0
-    for s in specs
-        if s.kind == SIZE_FIXED
-            fixed_sum += s.value
-        elseif s.kind == SIZE_RELATIVE
-            rel_sum += s.value * space
-        else
-            auto_weight_sum += s.value
-        end
-    end
-    remaining = space - fixed_sum - rel_sum
-    for (i, s) in enumerate(specs)
-        out[i] = s.kind == SIZE_FIXED ?
-            s.value :
-            s.kind == SIZE_RELATIVE ?
-                s.value * space :
-                auto_weight_sum > 0.0 ? remaining * (s.value / auto_weight_sum) : 0.0
-    end
-    return out
+const SIDE_INSIDE = Int64(0) # decorations stick out into the gaps of the grid
+const SIDE_OUTSIDE = Int64(1) # decorations and padding stay within the cell
+const SIDE_FIXED = Int64(2) # as inside, with a given size instead of the real one
+
+"How the decorations of a block count, per side (left, right, bottom, top)."
+struct AlignMode
+    modes::NTuple{4, Int64}
+    values::NTuple{4, Float64} # padding or fixed size
 end
-
+"The frame of a block fills its cell, tick labels and titles go into the gaps (the default)."
+Inside() = AlignMode((SIDE_INSIDE, SIDE_INSIDE, SIDE_INSIDE, SIDE_INSIDE), (0.0, 0.0, 0.0, 0.0))
 """
-    solve_grid(x, y, w, h, nrows, ncols, prots, rowsizes, colsizes,
-               rowgap, colgap; outside_pad = 0.0) -> Vector{Rect2}
+    Outside(padding = 0)
+    Outside(left, right, bottom, top)
 
-Solve the grid inside the (y-down, device-px) box `(x, y, w, h)`. `prots` is
-one `Protrusions` per cell, row-major (`(r-1)*ncols + c`). With
-`outside_pad > 0` the Outside(pad) align mode applies: the box shrinks by the
-padding and protrusions live inside that padding (Makie Figure semantics);
-otherwise Inside (protrusions consume interior space).
-
-Returns the INNER rect per cell, row-major, in y-down device coordinates
-(row 1 at the top, matching the canvas frame the draw layer uses).
+`alignmode` that keeps the whole block, tick labels and titles included, within its cell.
 """
-function solve_grid(
-    x::Float64,
-    y::Float64,
-    w::Float64,
-    h::Float64,
-    nrows::Int64,
-    ncols::Int64,
-    prots::Vector{Protrusions},
-    rowsizes::Vector{SizeSpec},
-    colsizes::Vector{SizeSpec},
-    rowgap::Float64,
-    colgap::Float64;
-    outside_pad::Float64 = 0.0,
+Outside(l::Real, r::Real, b::Real, t::Real) = AlignMode(
+    (SIDE_OUTSIDE, SIDE_OUTSIDE, SIDE_OUTSIDE, SIDE_OUTSIDE), (Float64(l), Float64(r), Float64(b), Float64(t)),
 )
-    outside = outside_pad > 0.0
-    cx = x + outside_pad
-    cy = y + outside_pad
-    cw = w - 2.0 * outside_pad
-    ch = h - 2.0 * outside_pad
-
-    # per-column/row protrusion maxima (translated from _compute_maxgrid)
-    L = Vector{Float64}(undef, ncols)
-    R = Vector{Float64}(undef, ncols)
-    for c in 1:ncols
-        ml = -Inf
-        mr = -Inf
-        for r in 1:nrows
-            p = prots[(r - 1) * ncols + c]
-            p.l > ml && (ml = p.l)
-            p.r > mr && (mr = p.r)
-        end
-        L[c] = ml
-        R[c] = mr
-    end
-    T = Vector{Float64}(undef, nrows)
-    B = Vector{Float64}(undef, nrows)
-    for r in 1:nrows
-        mt = -Inf
-        mb = -Inf
-        for c in 1:ncols
-            p = prots[(r - 1) * ncols + c]
-            p.t > mt && (mt = p.t)
-            p.b > mb && (mb = p.b)
-        end
-        T[r] = mt
-        B[r] = mb
-    end
-
-    # gaps between tracks host the adjoining protrusions
-    colgaps_p = Vector{Float64}(undef, max(Int64(0), ncols - 1))
-    sumcolgaps = 0.0
-    for c in 1:(ncols - 1)
-        g = L[c + 1] + R[c]
-        colgaps_p[c] = g
-        sumcolgaps += g
-    end
-    rowgaps_p = Vector{Float64}(undef, max(Int64(0), nrows - 1))
-    sumrowgaps = 0.0
-    for r in 1:(nrows - 1)
-        g = T[r + 1] + B[r]
-        rowgaps_p[r] = g
-        sumrowgaps += g
-    end
-
-    # Upstream semantics: Outside subtracts the edge protrusions (they live
-    # inside the padded content box); Inside lets them OVERFLOW the bbox.
-    remaining_w = outside ? cw - sumcolgaps - L[1] - R[end] : cw - sumcolgaps
-    remaining_h = outside ? ch - sumrowgaps - T[1] - B[end] : ch - sumrowgaps
-
-    space_cols = remaining_w - colgap * (ncols - 1)
-    space_rows = remaining_h - rowgap * (nrows - 1)
-
-    raw_cw = _sizes_1d(space_cols, colsizes)
-    raw_rh = _sizes_1d(space_rows, rowsizes)
-    colwidths = Vector{Float64}(undef, ncols)
-    sum_cw = 0.0
-    for c in 1:ncols
-        v = raw_cw[c] > 1.0 ? raw_cw[c] : 1.0
-        colwidths[c] = v
-        sum_cw += v
-    end
-    rowheights = Vector{Float64}(undef, nrows)
-    sum_rh = 0.0
-    for r in 1:nrows
-        v = raw_rh[r] > 1.0 ? raw_rh[r] : 1.0
-        rowheights[r] = v
-        sum_rh += v
-    end
-
-    # alignment (upstream tail): when the grid doesn't fill its box, the
-    # default :center halign/valign shifts it by half the slack
-    sumaddedcol = colgap * (ncols - 1)
-    sumaddedrow = rowgap * (nrows - 1)
-    gridwidth = sum_cw + sumcolgaps + sumaddedcol + (outside ? L[1] + R[end] : 0.0)
-    gridheight = sum_rh + sumrowgaps + sumaddedrow + (outside ? T[1] + B[end] : 0.0)
-    xadjust = 0.5 * (cw - gridwidth)
-    yadjust = 0.5 * (ch - gridheight)
-
-    rects = Vector{Rect2}(undef, nrows * ncols)
-    ypos = (outside ? cy + T[1] : cy) + yadjust
-    xstart = (outside ? cx + L[1] : cx) + xadjust
-    for r in 1:nrows
-        xpos = xstart
-        for c in 1:ncols
-            rects[(r - 1) * ncols + c] = Rect2(xpos, ypos, colwidths[c], rowheights[r])
-            if c < ncols
-                xpos += colwidths[c] + colgaps_p[c] + colgap
-            end
-        end
-        if r < nrows
-            ypos += rowheights[r] + rowgaps_p[r] + rowgap
-        end
-    end
-    return rects
+Outside(padding::Real = 0) = Outside(padding, padding, padding, padding)
+"A fixed size for the decorations on one side, used in [`Mixed`](@ref)."
+struct Protrusion
+    p::Float64
 end
+_side_mode(::Nothing) = (SIDE_INSIDE, 0.0)
+_side_mode(x::Real) = (SIDE_OUTSIDE, Float64(x))
+_side_mode(x::Protrusion) = (SIDE_FIXED, x.p)
+"""
+    Mixed(; left = nothing, right = nothing, bottom = nothing, top = nothing)
+
+`alignmode` with one rule per side: `nothing` works like `Inside`, a number like `Outside` with
+that padding, and `Protrusion(x)` reserves `x` pixels.
+"""
+function Mixed(; left = nothing, right = nothing, bottom = nothing, top = nothing)
+    l, r, b, t = _side_mode(left), _side_mode(right), _side_mode(bottom), _side_mode(top)
+    return AlignMode((l[1], r[1], b[1], t[1]), (l[2], r[2], b[2], t[2]))
+end
+
+"What sticks out of the cell, seen from the grid (`effective_protrusion` upstream)."
+_side_out(a::AlignMode, i::Int64, p::Float64)::Float64 =
+    a.modes[i] == SIDE_INSIDE ? p : a.modes[i] == SIDE_FIXED ? a.values[i] : 0.0
+"Space taken inside the cell by decorations and padding."
+_side_in(a::AlignMode, i::Int64, p::Float64)::Float64 = a.modes[i] == SIDE_OUTSIDE ? p + a.values[i] : 0.0
+_outer(a::AlignMode, p::Protrusions) =
+    Protrusions(_side_out(a, 1, p.l), _side_out(a, 2, p.r), _side_out(a, 4, p.t), _side_out(a, 3, p.b))
+"Left, right, bottom and top inset of the frame within the cell."
+_insets(a::AlignMode, p::Protrusions)::NTuple{4, Float64} =
+    (_side_in(a, 1, p.l), _side_in(a, 2, p.r), _side_in(a, 3, p.b), _side_in(a, 4, p.t))
+
+"Requested size, automatic size, alignment and decorations of a block inside its cell."
+struct BlockPlace
+    width::SizeSpec
+    height::SizeSpec
+    autowidth::Float64 # NaN = the block has no size of its own
+    autoheight::Float64
+    halign::Float64
+    valign::Float64
+    tellwidth::Bool
+    tellheight::Bool
+    prot::Protrusions
+    align::AlignMode
+end
+BlockPlace(w::SizeSpec, h::SizeSpec, aw::Float64, ah::Float64, ha::Float64, va::Float64) =
+    BlockPlace(w, h, aw, ah, ha, va, true, true, Protrusions(), Inside())
+"From an attribute table with Makie's usual layout attributes."
+_block_place(a, autowidth::Float64, autoheight::Float64, prot::Protrusions = Protrusions()) = BlockPlace(
+    a.width, a.height, autowidth, autoheight, a.halign, a.valign, a.tellwidth, a.tellheight, prot, a.alignmode,
+)
+const FILL_CELL = BlockPlace(SizeSpec(SIZE_FILL, 0.0), SizeSpec(SIZE_FILL, 0.0), NaN, NaN, 0.5, 0.5)

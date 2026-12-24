@@ -1,0 +1,59 @@
+# Known differences of check_values.jl. Each line: how much may differ in % ("any": also an error),
+# a regular expression for "Plot attribute=value", # the reason.
+
+# ── Values that say nothing: CairoMakie takes them without using them, or draws noise ──
+any \w+3\+? backlight=.* # only GLMakie lights from behind; a list means nothing
+any (BoxPlot|CrossBar|RainClouds|Violin)2\+? orientation=:(up|down|left|right) # not a direction of this plot; ours says so
+any CrossBar2\+? notchwidth=\[1,2,3,4\] # one number for the plot
+any BoxPlot2\+? notchwidth=\[1,2,3,4\] # one number for the plot
+any Arrows3D3\+? quality=.* # a count of corners
+any Arrows3D3\+? (shaftradius|tailradius|tipradius)=(2.5f0|3) # an arrow thicker than the axis
+any StreamPlot2\+? (maxsteps|stepsize)=.* # a count of steps, one number for the plot
+any \w+\+? (miter_limit|labelsize|label_rotation|final_dodge_gap)=(\[1,2,3,4\]|\[0.1,0.2,0.3,0.4\]|Makie.automatic) # one number for the plot
+any Waterfall2\+ final_gap=3 # a gap wider than the bars
+any Contour2\+ labelposition=(3|2.5f0) # goes from -1 to 1
+any Arrows2D2\+? maxshaftlength=(3|0.5|2.5f0) # below `minshaftlength`
+any Hist2\+? (dodge|stack)=.* # CairoMakie stacks the counts of other groups
+
+# ── CairoMakie ignores or loses the value, ours uses it ──
+any (ABLines|HLines|VLines)2\+? space=.* # Makie ends the lines after as many pixels as the axis has units
+any Spy2\+? space=.* # Makie ignores it for the frame and the limits
+any (BarPlot|Contour|CrossBar|Density|Hexbin|Hist|HSpan|Pie|Stem|Violin|VSpan|Waterfall)2\+? space=:(pixel|relative|clip) # parts of these recipes stay in data units in Makie
+any (Series|Voronoiplot)2\+? alpha=.* # Makie does not pass it on
+any Hist2\+ over_background_color=.* # Makie does not pass it on
+any Arrows2D2\+? markerspace=:data # Makie draws the pixel shapes in data units, far outside the axis
+any Dendrogram2\+? nan_color=.* # Makie does not use it
+any Dendrogram2\+? ungrouped_color=.* # without groups nothing is ungrouped
+any ScatterLines2\+? marker=Circle # CairoMakie joins the outlines of the markers by a line
+any (BoxPlot|CrossBar)2\+? strokestyle=.* # a dashed outline without width
+any (HSpan|VSpan|Density|Poly)2 linestyle=.* # a dashed outline without width
+any Violin2\+? color=2 # Makie takes the number for a list of colors
+any RainClouds2\+? color=2 # Makie takes the number for a list of colors
+any Density2\+? color=\[.* # Makie colors the corners of the triangles, which are its own
+any Series2\+? solid_color=\[1,2,3,4\] # each line has its own range in Makie
+
+# ── The same picture, but dashes start elsewhere or thin edges differ ──
+3 (Contour|Triplot|Bracket|TextLabel)2\+? linestyle=.* # dashes start at another place of the line
+3 Contour3d3\+? linestyle=.* # dashes start at another place of the line
+1 Triplot2\+ linecap=.* # edges are drawn in another order
+8 \w+\+? (marker|text)='★' # the comparison has no font with this letter
+any Poly2\+? color=\[.* # the sides of this polygon cross, so its triangles are arbitrary
+2 Annotation2\+? .* # the label has two places that are equally good
+2.5 Scatter[23]\+ marker=(:star5|'a') # corners of thick outlines
+3.5 Surface3\+? (alpha|color|colormap|uv_transform)=.* # CairoMakie draws seams between see-through triangles; its own triangles for pictures
+3.5 Mesh3\+? (alpha|color|space)=.* # seams between see-through triangles; axis lines over a mesh in the space of the figure
+3 (Voxels|Wireframe|Arrows3D|MeshScatter)3\+? (alpha|color|space|linewidth|gap|rotation|transform_marker)=.* # thin edges and the order of overlapping shapes
+1 (Wireframe3|Mesh2)\+? (linestyle|color)=.* # thin edges
+1 Arrows2D2\+? shaftlength=(3|2.5f0) # thin edges of arrows that lie over each other
+3 Arrows3D3\+? (shaftcolor|tailcolor|tipcolor|tipradius|shaftradius|tailradius)=.* # CairoMakie leaves out faces that stick out of the axis; ours are cut at its sides
+1 MeshScatter3\+? markersize=.* # CairoMakie draws overlapping shapes one after the other, ours by depth
+14 Scatter3\+? markerspace=:data # these markers are bigger than the figure; ours also cover its margin
+1 Voxels3\+? (?!space).* # thin edges between the cubes
+any Voxels3\+? space=.* # CairoMakie draws them in the space of the figure, over the axis
+any (BarPlot|Hist|Waterfall)2\+? (label_color|color_over_background|color_over_bar)=(2|\[1,2,3,4\]) # Makie loses labels whose colors are numbers
+1 (TextLabel|Tooltip)2\+? fontsize=\[.* # four sizes for one label
+2 (TextLabel|Tooltip)2\+? space=.* # Makie leaves the label where the data point would be
+any Annotation2\+? linewidth=\[1,2,3,4\] # one number for the plot
+any Bracket2\+? (offset|textoffset)=(Vec2f\(5,8\)|\(5,8\)) # one number for each bracket; give a vector
+7 Waterfall2\+? (final_)?gap=2.5f0 # bars of negative width
+3 Text2\+ markerspace=:data # a canvas stretches the outline together with the letters

@@ -61,6 +61,12 @@ function set_line_style!(
     return nothing
 end
 
+"What is drawn next, such as the outline of a marker, is not dashed."
+function _end_dash!(ctx, pattern::Vector{Float64})
+    isempty(pattern) || set_line_dash4(ctx, 0.0, 0.0, 0.0, 0.0, Int64(0))
+    return nothing
+end
+
 _isnan2(p::NTuple{2, Float64}) = isnan(p[1]) || isnan(p[2])
 _approx2(a::NTuple{2, Float64}, b::NTuple{2, Float64}) = isapprox(a[1], b[1]) &&
     isapprox(a[2], b[2])
@@ -192,7 +198,7 @@ function draw_multi_segments!(
         lw = linewidths[i]
         if lw != linewidths[i + 1]
             error(
-                "Cairo doesn't support two different line widths ($lw and $(linewidths[i + 1]) at the endpoints of a line.",
+                "Cairo doesn't support two different line widths at the endpoints of a line.",
             )
         end
         begin_path(ctx)
@@ -257,7 +263,7 @@ function draw_multi_lines!(
                 if !this_nan
                     this_linewidth != prev_linewidth &&
                         error(
-                            "Encountered two different linewidth values $prev_linewidth and $this_linewidth in `lines` at index $(i - 1). Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.",
+                            "Encountered two different linewidths in one line. Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.",
                         )
                     line_to(ctx, this_position[1], this_position[2])
                     prev_continued = true
@@ -272,7 +278,7 @@ function draw_multi_lines!(
                 if !this_nan
                     this_linewidth != prev_linewidth &&
                         error(
-                            "Encountered two different linewidth values $prev_linewidth and $this_linewidth in `lines` at index $(i - 1). Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.",
+                            "Encountered two different linewidths in one line. Different linewidths in one line are only permitted in CairoMakie when separated by a NaN point.",
                         )
                     move_to(ctx, prev_position[1], prev_position[2])
                     line_to(ctx, this_position[1], this_position[2])
@@ -326,6 +332,7 @@ function draw_lines_multi!(
     else
         draw_multi_segments!(ctx, positions, colors, linewidths, dash)
     end
+    _end_dash!(ctx, dash)
     return nothing
 end
 
@@ -364,5 +371,6 @@ function draw_lines!(
     else
         draw_single_segments!(ctx, positions)
     end
+    _end_dash!(ctx, pattern)
     return nothing
 end

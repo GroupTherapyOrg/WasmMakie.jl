@@ -43,7 +43,7 @@ function fallback_ticks(x_min::T, x_max::T, k_min, k_max, strict_span) where {T}
         x_min, x_max = prevfloat(x_min), nextfloat(x_max)
     end
     return if k_min != 2 && isfinite(x_min) && isfinite(x_max)
-        collect(T, range(x_min, x_max; length = k_min)), x_min, x_max
+        T[(x_min * (k_min - i) + x_max * (i - 1)) / (k_min - 1) for i in 1:k_min], x_min, x_max
     else
         T[x_min, x_max], x_min, x_max
     end

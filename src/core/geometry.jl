@@ -1,5 +1,4 @@
-# Fixed-size geometry for the static core — Vec2/Vec3/Vec4, Mat4 (column-
-# major), Rect2 — with exactly the operation surface the render/projection
+# Fixed-size geometry for the static core: Mat4 (column-major) with exactly the operation surface the render/projection
 # paths need (combined transform = viewport ∘ clip ∘ model; Mat4·Vec4).
 #
 # DECISION (C-005): this is a purpose-built NTuple-backed implementation, NOT
@@ -8,16 +7,10 @@
 # and the plan's story log for the recorded outcome. API mirrors the subset
 # of GeometryBasics the adapters use, so later swaps stay mechanical.
 
-struct Vec2
+"Pixel position returned by [`project_px`](@ref)."
+struct PixelPos
     x::Float64
     y::Float64
-end
-
-struct Vec4
-    x::Float64
-    y::Float64
-    z::Float64
-    w::Float64
 end
 
 "4×4 matrix, column-major (matches GeometryBasics/Makie Mat4 layout)."
@@ -112,12 +105,5 @@ end
 "Project a 2D point through a combined clip-space transform to device px."
 function project_px(T::Mat4, x::Float64, y::Float64)
     p = mat4_vec4(T, Vec4(x, y, 0.0, 1.0))
-    return Vec2(p.x / p.w, p.y / p.w)
-end
-
-struct Rect2
-    x::Float64
-    y::Float64
-    w::Float64
-    h::Float64
+    return PixelPos(p.x / p.w, p.y / p.w)
 end

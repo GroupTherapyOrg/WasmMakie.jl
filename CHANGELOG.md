@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.4.0]
+
+This release takes WasmMakie from a subset of Makie to nearly all of what CairoMakie draws. The reference is Makie 0.24.17 with CairoMakie 0.15.17. What was measured, and what is missing, is in `PARITY_AUDIT.md`.
+
+### Added
+* **Themes:** every key and default of Makie's themes, `Theme(...)`, `with_theme`, `update_theme!`, `Attributes`, palettes and cycles, per-plot theme sections.
+* **Blocks:** `PolarAxis`, `LScene` with its camera functions, `Slider`, `IntervalSlider`, `SliderGrid`, `Toggle`, `Button`, `Checkbox`, `Menu`, `Textbox`. `press!`, `scroll!`, `set!` and `set_close_to!` pass the reader's input to them.
+* **Layout:** a port of the GridLayoutBase solver with `alignmode`, grids inside grids, side and corner positions, blocks placed by `bbox`, `trim!`, `swap!` and the other grid functions, `autolimitaspect`.
+* **Plots:** `hexbin`, `tricontourf`, `triplot`, `voronoiplot`, `streamplot`, `contour3d`, `arrows3d`, `voxels`, `volumeslices`, `meshscatter`, `dendrogram`, `rainclouds`, `qqplot`, `textlabel`, `tooltip`, `annotation`, `pathtext`, and the rest of Makie's recipes, with their attributes.
+* **3D:** exact lighting and clipping, settable lights, `matcap`, pictures on surfaces, spheres and boxes, `Cylinder`, `Cone`, `Pyramid`, `Tessellation`, flat plots on the planes of an `Axis3`, markers with sizes in data units, legends. Solids show through see-through ones in front of them. Lines, markers and meshes take `space`. `meshscatter!` keeps spheres round with `transform_marker = false`.
+* **Text:** `L"..."` everywhere, also from LaTeXStrings, rich text, outlines and glow, wrapping, data-sized text.
+* **Markers:** letters, outlines (`BezierPath`, `Polygon`) and pictures (a matrix of colors).
+* **Fills:** `Pattern` and `LinePattern`. The lines are drawn as lines, so they are sharp on every screen.
+* **Colors:** all 1,746 colormaps and 666 named colors of Makie, `cgrad`, `Categorical`, `colormap"name"` for the rare maps in a compiled figure.
+* **Data:** dates, times, categories and `missing` on 2D and 3D axes. Numbers with units from Unitful, and periods from Dates, with `UnitfulConversion`.
+* **Large data:** `datashader` counts points per pixel, and `Resampler` makes large heatmaps and images smaller. Both run once per drawing.
+* **Changing plots:** `p.color = :red`, `p[2] = y`, `update!(p; ...)` and the like take the same values as the plot function.
+* **Figures as values:** `SpecApi`, `plotlist` and `plot(S.GridLayout(...))`.
+* **Movement:** `translate!`, `scale!`, `rotate!`, `space` and `transformation` for all plots.
+* **Helpers:** `boundingbox` of plots and axes, `push_light!`, the `FastPixel` marker.
+* **Settings for each part:** outlines, offsets, sizes, rotations, alignments and text colors take a list with one value per element. A number works as a color everywhere.
+* **Contours:** `contourf` and `tricontourf` take `colorrange` and `colorscale`.
+* **Legends:** Makie's own symbols for heatmaps, images, meshes, surfaces and mesh scatters, `label = "a" => (; markersize = 20)`, `plot => (; ...)`.
+
+### Changed
+* Live figures use exactly the device pixels they cover, and `hidpi` is on by default. PNG files have two pixels per unit.
+* Live pages load Makie's font. A figure that is drawn before the font arrives is drawn once more with it.
+* A compiled figure no longer stores the last figure that was drawn on the host. Large figures were several MB bigger because of it.
+* `axislegend` returns the `Legend`. `framevisible = false` also hides the background of a legend, as in Makie.
+* `theme_latexfonts()` draws all text in the LaTeX font. Figures that use it bring the faces they need, 23 to 30 KB each. Other figures stay the same size. Live pages ask for it with `WasmMakie.live_js_glue(; serif = true)`.
+* Colors cycle per plot type, as in Makie. Filled plots use Makie's patch colors.
+* `arrows2d!` follows Makie 0.24. The old `linewidth` and `arrowsize` are gone.
+* `contourf!` returns one plot and has no `upsample`. `contour!` returns one plot.
+* `spy!` uses matrix coordinates. `bracket!` takes `width` and `offset` in pixels.
+* Equal or descending limits are an error, and reversed ones flip the axis.
+* Outline widths of `poly!`, `boxplot!` and `violin!` default to 0.
+* `alpha` also fades the outline of a filled shape.
+* WasmTarget 0.8.1 or newer is needed.
+
+### Fixed
+* Round line caps and joins, dash gaps, box plot caps, limits of contour plots, quantiles of `qqplot!`, widths of accented and Greek letters.
+* `contourf!` leaves cells next to a missing value empty.
+* The outline of a marker is no longer dashed when a dashed line was drawn before it.
+* Letters used as markers get their outline.
+* Stretched markers have an outline of even width.
+* Plots in an `Axis3` end at the edge of the axis, and its ticks are behind them.
+* `density!` and `violin!` stop at the given `boundary`.
+* Overlapping triangles of opposite direction no longer cancel out in a mesh of one color.
+
+### Different from Makie on purpose
+* Where solids and lines overlap in 3D, the nearer one is in front. CairoMakie paints them in the order they were added.
+* The automatic limits of an `Axis3` include plots that were moved or turned.
+* A menu opens at its first entry.
+* Categories that a later plot brings are put at the end, not sorted in.
+* Log axes with units show powers of ten, and `vlines!` takes units.
+* `linkxaxes!` between axes in a nested `SpecApi` grid stays in place.
+* A `Colorbar` for `datashader!` needs its `limits`, because the counts are only known while drawing.
+* `Resampler` samples the data when the plot is made, not on every zoom.
+* Pictures used as markers have sharp edges. CairoMakie fades them.
+* `:bold_italic` is in the LaTeX font under `theme_latexfonts()`. Makie falls back to its default font there.
+
 ## [0.3.2]
 
 ### First-Class Notebook Dev & Build Polish (`Pluto.jl`, `Snapshot.jl`, `Therapy.jl`)

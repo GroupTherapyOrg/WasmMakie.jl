@@ -46,6 +46,21 @@ end
     end
 end
 
+"Boxes of a filled grid, row by row, from the solver that figures use."
+function solve_grid(x, y, w, h, nr, nc, prots, rows, cols, rowgap, colgap; outside_pad)
+    items = [
+        WasmMakie.GridItem(r, r, c, c, prots[(r - 1) * nc + c], NaN, NaN)
+            for r in Int64(1):nr for c in Int64(1):nc
+    ]
+    gap(g) = WasmMakie.fixed_size(g)
+    pad = ntuple(_ -> Float64(outside_pad), 4)
+    spec = WasmMakie.GridSpec(
+        nr, nc, rows, cols, fill(gap(rowgap), nr - 1), fill(gap(colgap), nc - 1), true, pad, 0.5, 0.5,
+    )
+    tracks = WasmMakie.solve_tracks(spec, items, WasmMakie.Rect2(x, y, w, h))
+    return [WasmMakie._item_cell(tracks, it) for it in items]
+end
+
 @testset "grid solver parity vs live Makie layout (C-006)" begin
     # y-down conversion of a Makie (y-up) bbox within a figure of height H
     ydown(bb, H) = (Float64(Makie.left(bb)), H - Float64(Makie.top(bb)),
@@ -62,7 +77,7 @@ end
 
     prots = fill(WasmMakie.Protrusions(), 4)
     sizes = [WasmMakie.auto_size(), WasmMakie.auto_size()]
-    rects = WasmMakie.solve_grid(0.0, 0.0, 400.0, 300.0, Int64(2), Int64(2), prots,
+    rects = solve_grid(0.0, 0.0, 400.0, 300.0, Int64(2), Int64(2), prots,
                                  sizes, sizes, 18.0, 18.0;
                                  outside_pad = WasmMakie.THEME_FIGURE_PADDING)
     for r in 1:2, c in 1:2
@@ -81,7 +96,7 @@ end
                                      Float64(p.top), Float64(p.bottom))
     end
     prots2 = [mk_prot(ax1), mk_prot(ax2)]
-    rects2 = WasmMakie.solve_grid(0.0, 0.0, 500.0, 400.0, Int64(1), Int64(2), prots2,
+    rects2 = solve_grid(0.0, 0.0, 500.0, 400.0, Int64(1), Int64(2), prots2,
                                   [WasmMakie.auto_size()], sizes, 18.0, 18.0;
                                   outside_pad = WasmMakie.THEME_FIGURE_PADDING)
     o1 = ydown(ax1.layoutobservables.computedbbox[], 400.0)
@@ -96,7 +111,7 @@ end
     colsize!(fig3.layout, 1, Makie.Fixed(100))
     colsize!(fig3.layout, 2, Makie.Relative(0.5))
     Makie.update_state_before_display!(fig3)
-    rects3 = WasmMakie.solve_grid(0.0, 0.0, 400.0, 200.0, Int64(1), Int64(2),
+    rects3 = solve_grid(0.0, 0.0, 400.0, 200.0, Int64(1), Int64(2),
                                   fill(WasmMakie.Protrusions(), 2),
                                   [WasmMakie.auto_size()],
                                   [WasmMakie.fixed_size(100.0), WasmMakie.relative_size(0.5)],

@@ -7,7 +7,7 @@
 #   0 = "WasmMakie Heros"      (default sans; 4 WOFF2 faces via weight/style)
 #   1 = "DejaVu Sans"          (opt-in wide-coverage fallback via full_fonts = true)
 #   2 = monospace              (generic CSS monospace)
-#   3 = serif                  (Computer Modern / Latin Modern Roman / Georgia)
+#   3 = "WasmMakie Modern"     (the LaTeX font; sent only with figures that use it)
 #
 # `canvas2d_load_fonts(faces)` in the glue (ops.jl) registers these via
 # FontFace so `fill_text`/`measure_text` use IDENTICAL fonts in every host —
@@ -27,6 +27,14 @@ const FONT_FACES = [
 "(family, weight, style, filename) for additional opt-in full-coverage faces."
 const FONT_FACES_EXTRA = [
     ("DejaVu Sans", 400, "normal", "DejaVuSans.ttf"),
+]
+
+"(family, weight, style, filename) of the LaTeX font, for figures that use it."
+const FONT_FACES_SERIF = [
+    ("WasmMakie Modern", 400, "normal", "WasmMakieModern-Regular.woff2"),
+    ("WasmMakie Modern", 700, "normal", "WasmMakieModern-Bold.woff2"),
+    ("WasmMakie Modern", 400, "italic", "WasmMakieModern-Italic.woff2"),
+    ("WasmMakie Modern", 700, "italic", "WasmMakieModern-BoldItalic.woff2"),
 ]
 
 "(family, weight, style, filename) for all bundled faces including opt-in fallback."
@@ -109,10 +117,28 @@ function _encode_font_faces_json(faces::Vector{Dict{String, Any}})::String
 end
 
 const _FONT_CACHE_LOCK = ReentrantLock()
-const _FONT_FACES_DATA_CACHE = Ref{Union{Nothing, Vector{Dict{String, Any}}}}(nothing)
-const _FONT_FACES_FULL_DATA_CACHE = Ref{Union{Nothing, Vector{Dict{String, Any}}}}(nothing)
-const _FONT_FACES_JSON_CACHE = Ref{Union{Nothing, String}}(nothing)
-const _FONT_FACES_FULL_JSON_CACHE = Ref{Union{Nothing, String}}(nothing)
+# What to send: the default faces, DejaVu Sans, and which of the four LaTeX faces.
+const _FontChoice = Tuple{Bool, Bool, NTuple{4, Bool}}
+const _FONT_DATA_CACHE = Dict{_FontChoice, Vector{Dict{String, Any}}}()
+const _FONT_JSON_CACHE = Dict{_FontChoice, String}()
+
+_serif_choice(serif::Bool)::NTuple{4, Bool} = (serif, serif, serif, serif)
+_serif_choice(serif::NTuple{4, Bool})::NTuple{4, Bool} = serif
+function _font_specs((default, full, serif)::_FontChoice)
+    out = eltype(FONT_FACES)[]
+    default && append!(out, FONT_FACES)
+    default && full && append!(out, FONT_FACES_EXTRA)
+    return append!(out, FONT_FACES_SERIF[collect(serif)])
+end
+
+"Which faces of the LaTeX font a drawing uses."
+function _serif_faces(commands)::NTuple{4, Bool}
+    used = [false, false, false, false]
+    for c in commands
+        c.op === :set_font && c.iargs[1] == 3 && (used[1 + (c.iargs[2] >= 700) + 2 * (c.iargs[3] != 0)] = true)
+    end
+    return (used[1], used[2], used[3], used[4])
+end
 
 function _build_font_faces_data(face_specs)::Vector{Dict{String, Any}}
     faces = Dict{String, Any}[]
@@ -133,47 +159,37 @@ function _build_font_faces_data(face_specs)::Vector{Dict{String, Any}}
     return faces
 end
 
-# Cached singleton array of `{family, weight, style, url}` dicts. Returning the
-# same immutable object across calls lets notebook hosts deduplicate the font
-# payload by object identity across cells and reactive slider ticks.
-function _font_faces_data(; full_fonts::Bool = false)::Vector{Dict{String, Any}}
-    ref = full_fonts ? _FONT_FACES_FULL_DATA_CACHE : _FONT_FACES_DATA_CACHE
-    cached = ref[]
-    cached !== nothing && return cached
+# The same array is returned for the same choice, so notebook hosts can send the
+# fonts once and reuse them across cells and slider moves.
+function _font_faces_data(; full_fonts::Bool = false, serif = false, default::Bool = true)::Vector{Dict{String, Any}}
+    choice = (default, full_fonts, _serif_choice(serif))
     return lock(_FONT_CACHE_LOCK) do
-        cached2 = ref[]
-        cached2 !== nothing && return cached2
-        faces = _build_font_faces_data(full_fonts ? FONT_FACES_ALL : FONT_FACES)
-        ref[] = faces
-        return faces
+        get!(() -> _build_font_faces_data(_font_specs(choice)), _FONT_DATA_CACHE, choice)
     end
 end
 
 """
-    font_faces_json(; full_fonts = false, font_urls = nothing) -> String
+    font_faces_json(; full_fonts = false, serif = false, font_urls = nothing) -> String
 
 Return bundled faces as a JSON array of `{family, weight, style, url}` for
 `canvas2d_load_fonts`. By default embeds the compact subsetted WOFF2 faces
-(`WasmMakie Heros`); pass `full_fonts = true` to include `DejaVuSans.ttf`.
+(`WasmMakie Heros`); pass `full_fonts = true` to include `DejaVuSans.ttf`, and
+`serif = true` for the font of `theme_latexfonts()`.
 Pass `font_urls` (a base URL prefix string, `Dict` mapping filename to URL,
 or custom vector of face descriptors) to reference externally hosted files
 instead of inline `data:` URLs.
 """
-function font_faces_json(; full_fonts::Bool = false, font_urls = nothing)::String
+function font_faces_json(; full_fonts::Bool = false, serif = false, font_urls = nothing, default::Bool = true)::String
+    choice = (default, full_fonts, _serif_choice(serif))
     if font_urls === nothing
-        ref = full_fonts ? _FONT_FACES_FULL_JSON_CACHE : _FONT_FACES_JSON_CACHE
-        cached = ref[]
-        cached !== nothing && return cached
         return lock(_FONT_CACHE_LOCK) do
-            cached2 = ref[]
-            cached2 !== nothing && return cached2
-            json = _encode_font_faces_json(_font_faces_data(; full_fonts = full_fonts))
-            ref[] = json
-            return json
+            get!(_FONT_JSON_CACHE, choice) do
+                _encode_font_faces_json(_font_faces_data(; full_fonts = full_fonts, serif = serif, default = default))
+            end
         end
     end
 
-    specs = full_fonts ? FONT_FACES_ALL : FONT_FACES
+    specs = _font_specs(choice)
     faces = Dict{String, Any}[]
     if font_urls isa AbstractString
         base = rstrip(String(font_urls), '/')
@@ -195,6 +211,8 @@ function font_faces_json(; full_fonts::Bool = false, font_urls = nothing)::Strin
                 String(font_urls[file])
             elseif haskey(font_urls, Symbol(file))
                 String(font_urls[Symbol(file)])
+            elseif family == "WasmMakie Modern"
+                continue # the browser's own serif font
             else
                 error("WasmMakie.font_faces_json: missing URL in font_urls for $(file)")
             end
@@ -224,4 +242,17 @@ function font_faces_json(; full_fonts::Bool = false, font_urls = nothing)::Strin
         error("WasmMakie.font_faces_json: unsupported font_urls type $(typeof(font_urls))")
     end
     return _encode_font_faces_json(faces)
+end
+
+"""
+    live_js_glue(; serif = false) -> String
+
+`js_glue()` for pages whose figures are drawn by a running module. It also loads the regular
+and the bold face as soon as the page starts. The slanted faces are left to the browser, which
+slants the regular one: for this font that looks the same, and the page stays small.
+Pages that draw with `theme_latexfonts()` need `serif = true`, which adds about 110 KB.
+"""
+function live_js_glue(; serif::Bool = false)::String
+    faces = serif ? vcat(FONT_FACES[1:2], FONT_FACES_SERIF[1:3]) : FONT_FACES[1:2]
+    return js_glue() * "canvas2d_load_fonts(" * _encode_font_faces_json(_build_font_faces_data(faces)) * ");\n"
 end
