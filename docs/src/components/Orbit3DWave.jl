@@ -1,6 +1,4 @@
-# Orbit3DWave.jl: Interactive 3D Axis3 surface! + wireframe! + Colorbar @island.
-# Compiles 100% pure Julia to WasmGC + Canvas2D (zero Three.js, zero server).
-# Drag directly on the canvas to orbit (azimuth, elevation) or scroll to zoom.
+# Orbit3DWave.jl: a 3D surface. Drag to rotate, scroll to zoom.
 
 import WasmMakie as WM
 using WasmMakie: surface!, wireframe!
@@ -23,59 +21,22 @@ function _build_orbit3d_wave(
     cmap_idx::Int64,
     show_wire::Int64,
 )
-    az = Float64(az_deg) * 0.017453292519943295
-    el = Float64(el_deg) * 0.017453292519943295
-    zm = Float64(zoom_pct) / 100.0
-    cmap = _select_orbit3d_cmap(cmap_idx)
-
-    fig = WM.Figure(size = (880.0, 480.0))
+    fig = WM.Figure(size = (880, 480))
     ax = WM.Axis3(
         fig[1, 1];
-        title = "Interactive 3D Wave Surface (Drag to Orbit)",
-        xlabel = "x",
-        ylabel = "y",
-        zlabel = "sinc(r)",
-        azimuth = az,
-        elevation = el,
-        zoom_mult = zm,
+        title = "sin(r) / r",
+        azimuth = deg2rad(Float64(az_deg)),
+        elevation = deg2rad(Float64(el_deg)),
+        zoom_mult = 100.0 / Float64(zoom_pct),
         perspectiveness = 0.25,
     )
-
-    nx = Int64(25)
-    ny = Int64(25)
-    xs = Vector{Float64}(undef, nx)
-    ys = Vector{Float64}(undef, ny)
-    i = Int64(1)
-    while i <= nx
-        xs[i] = -6.0 + 12.0 * Float64(i - Int64(1)) / Float64(nx - Int64(1))
-        i = i + Int64(1)
+    xs = collect(range(-6.0, 6.0; length = 25))
+    zs = Float64[sinc(hypot(x, y) / pi) for x in xs, y in xs]
+    sf = surface!(ax, xs, xs, zs; colormap = _select_orbit3d_cmap(cmap_idx))
+    if show_wire == 1
+        wireframe!(ax, xs, xs, zs; color = (:black, 0.22), linewidth = 0.6)
     end
-    j = Int64(1)
-    while j <= ny
-        ys[j] = -6.0 + 12.0 * Float64(j - Int64(1)) / Float64(ny - Int64(1))
-        j = j + Int64(1)
-    end
-
-    zs = Vector{Float64}(undef, nx * ny)
-    j = Int64(1)
-    while j <= ny
-        yj = ys[j]
-        i = Int64(1)
-        while i <= nx
-            xi = xs[i]
-            r = sqrt(xi * xi + yj * yj)
-            zs[i + (j - Int64(1)) * nx] = r == 0.0 ? 1.0 : sin(r) / r
-            i = i + Int64(1)
-        end
-        j = j + Int64(1)
-    end
-
-    sf = surface!(ax, xs, ys, zs, nx, ny; colormap = cmap)
-    if show_wire == Int64(1)
-        wireframe!(ax, xs, ys, zs, nx, ny; color = (0.0, 0.0, 0.0, 0.22), linewidth = 0.6)
-    end
-    WM.Colorbar(fig[1, 2], sf; label = "Amplitude")
-
+    WM.Colorbar(fig[1, 2], sf)
     return fig
 end
 
@@ -114,8 +75,8 @@ end
             ),
             Span(
                 :class =>
-                    "pointer-events-none absolute top-3 right-3 wm-badge bg-white/90 text-[var(--text-2)]",
-                "Drag to orbit · Scroll to zoom",
+                    "pointer-events-none absolute top-3 right-3 wm-badge bg-white/90 text-slate-600",
+                "Drag to rotate · Scroll to zoom",
             ),
         ),
         Div(

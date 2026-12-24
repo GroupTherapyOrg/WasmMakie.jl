@@ -56,16 +56,17 @@ function _pluto_show_html(io::IO, fig::WasmMakie.Figure)::Bool
     w = Int64(round(fig.width))
     h = Int64(round(fig.height))
     stream = WasmMakie._safe_script_json(WasmMakie.to_json(r))
+    serif = WasmMakie._serif_faces(r.commands)
     script_id = _next_pluto_script_id(io)
 
     faces_expr = if has_pub
         repr(
             MIME"text/javascript"(),
-            AbstractPlutoDingetjes.Display.published_to_js(WasmMakie._font_faces_data());
+            AbstractPlutoDingetjes.Display.published_to_js(WasmMakie._font_faces_data(; serif = serif));
             context = io,
         )
     else
-        WasmMakie.font_faces_json()
+        WasmMakie.font_faces_json(; serif = serif)
     end
 
     print(

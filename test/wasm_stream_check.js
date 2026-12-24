@@ -20,7 +20,10 @@ const base = factory(mockCtx);
 const stream = [];
 const wrapped = {};
 for (const k of Object.keys(base)) {
-  wrapped[k] = (...args) => { stream.push({ op: k, args: args.map(a => typeof a === 'bigint' ? Number(a) : a) }); return base[k](...args); };
+  // The host records a packed pixel as the equivalent img_buf_push_rgba.
+  wrapped[k] = k === 'img_buf_push'
+    ? (v) => { stream.push({ op: 'img_buf_push_rgba', args: [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24] }); return base[k](v); }
+    : (...args) => { stream.push({ op: k, args: args.map(a => typeof a === 'bigint' ? Number(a) : a) }); return base[k](...args); };
 }
 // WasmTarget modules import a js-string builtin (text → fromCharCodeArray) and
 // declare an `io` write bridge (unused by these kernels). Opt into the JS

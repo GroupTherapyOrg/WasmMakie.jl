@@ -14,6 +14,8 @@ const _WM_MENU_SVG = """<svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill=
 
 const _WM_NAV_ITEMS = [
     ("/getting-started/", "Getting Started"),
+    ("/beautiful-makie/", "Beautiful Makie"),
+    ("/signals/", "Signals"),
     ("/gallery/", "Gallery"),
     ("/stack/", "GroupTherapy Stack"),
 ]
@@ -246,7 +248,7 @@ function bindOrbit3D(){
       canvas.addEventListener('wheel',function(e){
         e.preventDefault();
         var cur=Number(zmEl.value)||100;
-        var next=Math.max(60,Math.min(160,Math.round(cur+(e.deltaY>0?-8:8))));
+        var next=Math.max(Number(zmEl.min)||60,Math.min(Number(zmEl.max)||160,Math.round(cur+(e.deltaY>0?-8:8))));
         if(String(next)!==zmEl.value){zmEl.value=String(next);zmEl.dispatchEvent(new Event('input',{bubbles:true}));}
       },{passive:false});
     }

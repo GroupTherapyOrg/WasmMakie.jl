@@ -1,68 +1,79 @@
-# routes/stack/index.jl: Pairing WasmMakie.jl with WasmTarget.jl, Therapy.jl, and Snapshot.jl.
+# routes/stack/index.jl: WasmMakie with WasmTarget.jl, Therapy.jl and Snapshot.jl.
 
 () -> begin
     c(s) = Code(:class => "wm-code", s)
+    ext(href, label) =
+        A(:href => href, :target => "_blank", :rel => "noopener noreferrer", :class => "wm-link", label)
+    page(path, label) = A(:href => docs_href(path), :class => "wm-link", label)
+    prose(parts...) = P(:class => "wm-prose", parts...)
+    section(id, title, parts...) =
+        Section(:class => "space-y-4", H2(:id => id, :class => "wm-h2", title), parts...)
 
-    sections = Tuple{
-        String,
-        String,
-    }[
-        ("wasmtarget", "With WasmTarget.jl"),
-        ("therapy", "With Therapy.jl"),
-        ("snapshot", "With Snapshot.jl"),
-        ("contract", "Embedding Contract"),
-        ("canvasmakie", "CanvasMakie (Server Twin)"),
+    sections = Tuple{String, String}[
+        ("therapy", "Websites: Therapy.jl"),
+        ("snapshot", "Notebooks: Snapshot.jl"),
+        ("wasmtarget", "Your own page: WasmTarget.jl"),
+        ("contract", "Function reference"),
+        ("canvasmakie", "PNG files on a server"),
     ]
 
-    wasmtarget_julia = """using LinearAlgebra
-using Random
-using WasmMakie
+    static_code = """using Therapy
+import WasmMakie as WM
 
-function draw_pca_projection(seed_i::Int64)
-    rng = MersenneTwister(Int(seed_i))
-    n = Int64(80)
-    X = Matrix{Float64}(undef, n, 2)
-    i = Int64(1)
-    while i <= n
-        z1 = randn(rng)
-        z2 = 0.35 * randn(rng)
-        X[i, 1] = z1
-        X[i, 2] = 0.75 * z1 + z2
-        i = i + Int64(1)
-    end
+function ChartCard()
+    fig = WM.Figure()
+    ax = WM.Axis(fig[1, 1])
+    xs = range(0, 2pi; length = 100)
+    WM.lines!(ax, xs, sin.(xs))
+    return Div(:class => "card", fig)
+end"""
 
-    # Compute SVD in pure Julia inside the exact same WasmGC module
-    F = svd(X)
-    u1 = F.Vt[1, 1]
-    u2 = F.Vt[1, 2]
+    island_code = """function wave(freq::Int64)
+    fig = WM.Figure(size = (640, 340))
+    ax = WM.Axis(fig[1, 1]; xlabel = "t", ylabel = "y")
+    ts = collect(range(0.0, 6.0; length = 120))
+    WM.lines!(ax, ts, exp.(-0.25 .* ts) .* sin.(freq .* ts))
+    return fig
+end
 
-    xs = Vector{Float64}(undef, n)
-    ys = Vector{Float64}(undef, n)
-    k = Int64(1)
-    while k <= n
-        xs[k] = X[k, 1]
-        ys[k] = X[k, 2]
-        k = k + Int64(1)
-    end
-
-    fig = Figure(size = (640.0, 400.0))
-    ax = Axis(fig[1, 1]; title = "Pure-Julia SVD + WasmMakie", xlabel = "x1", ylabel = "x2")
-    scatter!(ax, xs, ys; color = (Cycled(1), 0.75), markersize = 7.0, label = "samples")
-    lines!(
-        ax,
-        [-3.0 * u1, 3.0 * u1],
-        [-3.0 * u2, 3.0 * u2];
-        color = Cycled(2),
-        linewidth = 2.5,
-        label = "PC1",
+@island hydrate = :visible function DampedWave()
+    freq, set_freq = create_signal(Int64(3))
+    create_effect(() -> WM.render!(wave(freq()), WM.WasmCtx()))
+    return Div(
+        Canvas(:width => 640, :height => 340),
+        Input(:type => "range", :min => "1", :max => "8", :value => "3", :on_input => set_freq),
     )
-    axislegend(ax; position = :lt)
+end"""
+
+    snapshot_code = """# one cell
+@bind freq Slider(1:8)
+
+# another cell
+begin
+    fig = Figure()
+    ax = Axis(fig[1, 1]; title = "freq = \$freq")
+    xs = range(0, 2pi; length = 140)
+    lines!(ax, xs, sin.(freq .* xs))
+    fig
+end"""
+
+    wasmtarget_julia = """using LinearAlgebra, Random, WasmMakie
+
+function draw_pca(seed::Int64)
+    rng = MersenneTwister(seed)
+    x = randn(rng, 80)
+    y = 0.75 .* x .+ 0.35 .* randn(rng, 80)
+    v = svd(hcat(x, y)).Vt
+
+    fig = Figure(size = (640, 400))
+    ax = Axis(fig[1, 1]; title = "Principal direction")
+    scatter!(ax, x, y)
+    lines!(ax, [-3.0, 3.0] .* v[1, 1], [-3.0, 3.0] .* v[1, 2]; color = Cycled(2))
     render!(fig, WasmCtx())
     return nothing
 end
 
-wasm_bytes = compile_figure(draw_pca_projection, (Int64,))
-write("pca_plot.wasm", wasm_bytes)
+write("pca.wasm", compile_figure(draw_pca, (Int64,)))
 write("wasmmakie_glue.js", js_glue())"""
 
     wasmtarget_js = """const canvas = document.getElementById("plot");
@@ -76,10 +87,9 @@ const faces = [
   },
 ];
 await canvas2d_load_fonts(faces);
-canvas2d_setup_hidpi(presenter.target, 640, 400);
 
 const { instance } = await WebAssembly.instantiateStreaming(
-  fetch("pca_plot.wasm"),
+  fetch("pca.wasm"),
   {
     canvas2d: canvas2d_imports(presenter.target),
     dart: {
@@ -96,380 +106,86 @@ const { instance } = await WebAssembly.instantiateStreaming(
 );
 
 function redraw(seed) {
-  canvas2d_setup_hidpi(presenter.target, 640, 400);
-  instance.exports.draw_pca_projection(BigInt(seed));
+  instance.exports.draw_pca(BigInt(seed));
   presenter.present();
 }
 
 redraw(42);"""
 
-    therapy_code = """using Therapy
-import WasmMakie as WM
-using WasmMakie: band!, lines!
-
-# Zero-config setup: loading Therapy + WasmMakie automatically registers
-# WasmMakie as Therapy's Canvas2D provider (via WasmMakieTherapyExt).
-# Tip: use `import WasmMakie as WM` so `Figure`, `Label`, and `Legend`
-# never collide with Therapy's HTML elements of the same name.
-
-# 1. Static / SSR routes — drop any WasmMakie Figure directly into VNodes:
-function StaticChartCard()
-    fig = WM.Figure(size = (640, 360))
-    ax = WM.Axis(fig[1, 1]; title = "Direct SSR Figure", xlabel = "x", ylabel = "y")
-    xs = collect(range(0.0, 2pi; length = 120))
-    lines!(ax, xs, sin.(xs); linewidth = 2.2)
-    return Div(:class => "rounded-xl border p-4", fig)
-end
-
-# 2. Interactive client-side @island — compiles pure Julia to WasmGC:
-@island hydrate = :visible function DampedWavePlot()
-    freq, set_freq = create_signal(Int64(3))
-
-    create_effect(
-        () -> begin
-            f = Float64(freq())
-            fig = WM.Figure(size = (640.0, 340.0))
-            ax = WM.Axis(
-                fig[1, 1];
-                title = "Reactive Therapy Island",
-                xlabel = "t",
-                ylabel = "y",
-            )
-
-            n = Int64(120)
-            ts = Float64[]
-            ys = Float64[]
-            lo = Float64[]
-            hi = Float64[]
-            i = Int64(0)
-            while i < n
-                t = Float64(i) / Float64(n - Int64(1)) * 6.0
-                y = exp(-0.25 * t) * sin(f * t)
-                push!(ts, t)
-                push!(ys, y)
-                push!(lo, y - 0.16)
-                push!(hi, y + 0.16)
-                i = i + Int64(1)
-            end
-
-            band!(ax, ts, lo, hi; color = (WM.Cycled(1), 0.22))
-            lines!(ax, ts, ys; color = WM.Cycled(1), linewidth = 2.2)
-            WM.render!(fig, WM.WasmCtx())
-        end,
-    )
-
-    return Div(
-        Canvas(:width => 640, :height => 340, :style => "display:block;width:100%;height:auto;"),
-        Button(:on_click => () -> set_freq(max(Int64(1), freq() - Int64(1))), "-"),
-        Span(freq),
-        Button(:on_click => () -> set_freq(min(Int64(8), freq() + Int64(1))), "+"),
-    )
-end"""
-
-    snapshot_code = """# Inside a Pluto.jl notebook cell:
-using WasmMakie
-
-begin
-    f = Float64(freq_slider)
-    fig = Figure(size = (640.0, 380.0))
-    ax = Axis(fig[1, 1]; title = "Notebook Parameter Sweep", xlabel = "x", ylabel = "y")
-    xs = collect(range(0.0, 2pi; length = 140))
-    lines!(ax, xs, sin.(f .* xs); color = Cycled(1), linewidth = 2.2)
-    fig
-end"""
+    reference = [
+        ("save(path, fig)", "Writes a figure to .html, .png or .json. The .json file lists the drawing commands."),
+        ("html_snippet(fig; fonts = true, runtime = true)", "Returns a figure as HTML to paste into a page. After the first figure on a page, set fonts and runtime to false so they are not repeated."),
+        ("compile_figure(f, argtypes; optimize = true)", "Compiles a drawing function to WebAssembly."),
+        ("wasm_html_snippet(bytes, name; width, height)", "Wraps a compiled function in HTML that runs it."),
+        ("js_glue()", "Returns the JavaScript that connects a compiled figure to a canvas."),
+        ("font_faces_json(; full_fonts = false, font_urls = nothing)", "Returns the fonts that Makie uses, ready for canvas2d_load_fonts."),
+        ("WasmMakie.live_js_glue(; serif = false)", "Returns js_glue() with the fonts included. Set serif to true when a live figure uses theme_latexfonts."),
+        ("import_specs()", "Lists the canvas functions a compiled figure calls. Only needed when writing your own compiler setup."),
+    ]
 
     body = Div(
         :class => "space-y-12",
         Div(
             :class => "space-y-3",
-            H1(:class => "wm-display text-3xl sm:text-4xl", "The GroupTherapy Stack"),
-            P(
-                :class => "wm-lede",
-                "WasmMakie.jl is host-agnostic. It compiles cleanly on top of WasmTarget.jl and integrates directly with Therapy.jl, Snapshot.jl, or any custom web page.",
-            ),
+            H1(:class => "wm-display text-3xl sm:text-4xl", "The GroupTherapy stack"),
+            P(:class => "wm-lede", "WasmMakie draws the figures. These packages put them in websites and notebooks."),
         ),
-        # 1. WasmTarget.jl
-        Section(
-            :class => "space-y-4",
-            Div(
-                :class => "flex flex-wrap items-center justify-between gap-2",
-                H2(
-                    :id => "wasmtarget",
-                    :class => "wm-h2 flex-1",
-                    "With WasmTarget.jl",
-                ),
-                A(
-                    :href => "https://grouptherapyorg.github.io/WasmTarget.jl/",
-                    :target => "_blank",
-                    :rel => "noopener noreferrer",
-                    :class => "wm-link text-sm",
-                    "WasmTarget.jl Docs ↗",
-                ),
+        section(
+            "therapy", "Websites: Therapy.jl",
+            prose(
+                "Place a figure anywhere in a Therapy page. No setup is needed beyond loading both packages. The ",
+                ext("https://grouptherapyorg.github.io/Therapy.jl/", "Therapy docs"), " cover the rest.",
             ),
-            P(
-                :class => "wm-prose",
-                "WasmMakie compiles plotting functions directly to standalone WasmGC binaries through ",
-                c("WasmTarget.jl"),
-                ". All 72 Canvas2D operations lower to native ",
-                c("\"canvas2d\""),
-                " host imports and standard ",
-                c("wasm:js-string"),
-                " builtins.",
+            CodeBlock(static_code; lang = "julia"),
+            prose("For a figure that reacts to controls, write an island:"),
+            CodeBlock(island_code; lang = "julia"),
+            prose(
+                c("hydrate = :visible"), " loads the figure when someone scrolls to it. Use ", c(":eager"),
+                " for a figure at the top of the page. More on this in ", page("/signals/", "Signals"), ".",
             ),
-            Ul(
-                :class => "list-disc pl-6 space-y-2 wm-prose",
-                Li(
-                    Strong(:class => "text-[var(--text)]", "Standalone WasmGC + JS glue: "),
-                    c("compile_figure(fn, argtypes)"),
-                    " emits the ",
-                    c(".wasm"),
-                    " binary, and ",
-                    c("WasmMakie.js_glue()"),
-                    " provides ",
-                    c("canvas2d_imports(canvas)"),
-                    " plus the double-buffered ",
-                    c("OffscreenCanvas"),
-                    " ",
-                    c("canvas2d_frame_presenter"),
-                    ".",
-                ),
-                Li(
-                    Strong(
-                        :class => "text-[var(--text)]",
-                        "Compact passive array.new_data LUTs: ",
-                    ),
-                    "WasmTarget emits constant arrays via passive data segments (",
-                    c("array.new_data"),
-                    "), keeping all 25 colormap LUTs and bundled font metrics compact inside the compiled module.",
-                ),
-                Li(
-                    Strong(
-                        :class => "text-[var(--text)]",
-                        "Compute and plot in one binary: ",
-                    ),
-                    "pure-Julia ",
-                    c("LinearAlgebra"),
-                    ", ",
-                    c("Random"),
-                    ", ",
-                    c("Statistics"),
-                    ", and ",
-                    c("StatsBase"),
-                    " code compiles into the exact same WasmGC module as your figure, so numerical updates never cross a JS serialization boundary.",
-                ),
-            ),
-            CodePanel(
-                "Julia",
-                "Compile standalone .wasm + JS glue",
-                wasmtarget_julia;
-                lang = "julia",
-            ),
-            CodePanel(
-                "JavaScript",
-                "Stream, instantiate, and redraw with zero flicker",
-                wasmtarget_js;
-                lang = "javascript",
-            ),
-        ),
-        # 2. Therapy.jl
-        Section(
-            :class => "space-y-4",
-            Div(
-                :class => "flex flex-wrap items-center justify-between gap-2",
-                H2(:id => "therapy", :class => "wm-h2 flex-1", "With Therapy.jl"),
-                A(
-                    :href => "https://grouptherapyorg.github.io/Therapy.jl/",
-                    :target => "_blank",
-                    :rel => "noopener noreferrer",
-                    :class => "wm-link text-sm",
-                    "Therapy.jl Docs ↗",
-                ),
-            ),
-            P(
-                :class => "wm-prose",
-                "Loading ",
-                c("Therapy"),
-                " and ",
-                c("WasmMakie"),
-                " together activates the built-in ",
-                c("WasmMakieTherapyExt"),
-                " package extension automatically — registering WasmMakie as Therapy's Canvas2D provider with zero boilerplate and letting you drop any ",
-                c("WasmMakie.Figure"),
-                " directly into VNode trees (responsive HiDPI with automatic font deduplication). For interactive client-side plots, write reactive ",
-                c("@island"),
-                " components driven by ",
-                c("create_signal"),
-                " and ",
-                c("create_effect"),
-                " — Therapy emits each island as a streaming external ",
-                c(".wasm"),
-                " asset and supports lazy viewport hydration via ",
-                c("hydrate = :visible"),
-                ".",
-            ),
-            CodeBlock(therapy_code; lang = "julia"),
             Div(
                 :class => "wm-note",
-                Strong(:class => "text-[var(--text)]", "Hydration strategies: "),
-                "Use ",
-                c("@island hydrate = :eager"),
-                " for above-the-fold hero figures so they draw immediately on page load, and ",
-                c("@island hydrate = :visible"),
-                " for below-the-fold charts so browsers defer fetching and instantiating their ",
-                c(".wasm"),
-                " until scrolled into view.",
+                "Therapy and WasmMakie both export ", c("Figure"), ", ", c("Label"), " and ", c("Legend"),
+                ". Writing ", c("import WasmMakie as WM"), " keeps them apart.",
             ),
         ),
-        # 3. Snapshot.jl
-        Section(
-            :class => "space-y-4",
-            Div(
-                :class => "flex flex-wrap items-center justify-between gap-2",
-                H2(:id => "snapshot", :class => "wm-h2 flex-1", "With Snapshot.jl"),
-                A(
-                    :href => "https://github.com/GroupTherapyOrg/Snapshot.jl",
-                    :target => "_blank",
-                    :rel => "noopener noreferrer",
-                    :class => "wm-link text-sm",
-                    "Snapshot.jl on GitHub ↗",
-                ),
-            ),
-            P(
-                :class => "wm-prose",
-                "During live Pluto development, ",
-                c("WasmMakiePlutoExt"),
-                " activates automatically when ",
-                c("AbstractPlutoDingetjes"),
-                " (including via ",
-                c("PlutoUI"),
-                ") is loaded: it transfers the bundled Makie font atlas once via ",
-                c("published_to_js"),
-                " and reuses the existing ",
-                c("<canvas>"),
-                " in place across ",
-                c("@bind"),
-                " updates for crisp, flicker-free interactive editing. On export, ",
-                "Snapshot.jl compiles those same reactive Pluto.jl cells into standalone HTML and client-side WasmGC bundles that run with no Julia server.",
-            ),
-            P(
-                :class => "wm-prose",
-                "Because WasmMakie owns the detached ",
-                c("OffscreenCanvas"),
-                " presenter (",
-                c("canvas2d_frame_presenter"),
-                "), rapid slider drags coalesce onto ",
-                c("requestAnimationFrame"),
-                " and swap only complete frames onto the visible canvas, eliminating flicker during continuous updates.",
+        section(
+            "snapshot", "Notebooks: Snapshot.jl",
+            prose(
+                "In Pluto, end a cell with a figure and it appears, redrawing smoothly as you move a slider. ",
+                ext("https://github.com/GroupTherapyOrg/Snapshot.jl", "Snapshot.jl"),
+                " then exports the notebook as a web page that stays interactive without Julia.",
             ),
             CodeBlock(snapshot_code; lang = "julia"),
         ),
-        # 4. Embedding Contract Reference
-        Section(
-            :class => "space-y-4",
-            H2(:id => "contract", :class => "wm-h2", "Embedding Contract"),
-            P(
-                :class => "wm-prose",
-                "Every host framework and standalone page talks to WasmMakie through the same small public contract:",
+        section(
+            "wasmtarget", "Your own page: WasmTarget.jl",
+            prose(
+                "WasmTarget.jl is the compiler underneath. Use it directly to add a figure to any page. The calculation and the drawing go into the same file, so this example computes its own decomposition in the browser. The ",
+                ext("https://grouptherapyorg.github.io/WasmTarget.jl/", "WasmTarget docs"),
+                " list what Julia code it can compile.",
             ),
+            CodePanel("Julia", "compile", wasmtarget_julia; lang = "julia"),
+            CodePanel("JavaScript", "load and redraw", wasmtarget_js; lang = "javascript"),
+        ),
+        section(
+            "contract", "Function reference",
             Div(
                 :class => "wm-table-wrap",
                 Table(
-                    :class => "wm-table",
-                    Thead(Tr(Th("Function"), Th("Purpose"))),
-                    Tbody(
-                        Tr(
-                            Td(c("html_snippet(fig; fonts = true, runtime = true, hidpi = false)")),
-                            Td(
-                                "Self-contained HTML fragment with canvas, bundled fonts, recorded Canvas2D stream, and JS replayer (set ",
-                                c("fonts = false, runtime = false"),
-                                " on subsequent figures).",
-                            ),
-                        ),
-                        Tr(
-                            Td(c("save(path, fig; fonts = true, hidpi = false)")),
-                            Td(
-                                "Write a figure directly to ",
-                                c(".html"),
-                                ", ",
-                                c(".json"),
-                                " (recorded command stream), or ",
-                                c(".png"),
-                                ".",
-                            ),
-                        ),
-                        Tr(
-                            Td(c("compile_figure(fn, argtypes; optimize = true, opt_level = :Os, exception_mode = :values)")),
-                            Td(
-                                "Compile a WasmMakie plotting function to WasmGC bytes against the ",
-                                c("\"canvas2d\""),
-                                " host module.",
-                            ),
-                        ),
-                        Tr(
-                            Td(c("wasm_html_snippet(bytes, export; width, height)")),
-                            Td(
-                                "Wrap a compiled WasmGC module in a one-call standalone HTML fragment.",
-                            ),
-                        ),
-                        Tr(
-                            Td(c("import_specs()")),
-                            Td(
-                                "Return the 72-op ",
-                                c("\"canvas2d\""),
-                                " import metadata table used by host compilers such as Therapy.jl.",
-                            ),
-                        ),
-                        Tr(
-                            Td(c("js_glue()")),
-                            Td(
-                                "Generate the canonical JS host module (",
-                                c("canvas2d_imports"),
-                                ", ",
-                                c("canvas2d_frame_presenter"),
-                                ", ",
-                                c("canvas2d_load_fonts"),
-                                ").",
-                            ),
-                        ),
-                        Tr(
-                            Td(c("font_faces_json(; full_fonts = false, font_urls = nothing)")),
-                            Td(
-                                "Bundled WOFF2 Makie font payloads (74 KB default, or external ",
-                                c("font_urls"),
-                                ") for crisp, reproducible Canvas2D text metrics across browsers.",
-                            ),
-                        ),
-                    ),
+                    :class => "wm-table wm-api",
+                    Tbody([Tr(Td(c(name)), Td(text)) for (name, text) in reference]...),
                 ),
             ),
         ),
-        # 5. CanvasMakie
-        Section(
-            :class => "space-y-4",
-            H2(:id => "canvasmakie", :class => "wm-h2", "CanvasMakie (Server-Side Twin)"),
-            P(
-                :class => "wm-prose",
-                "The same repository also includes ",
-                c("CanvasMakie"),
-                ", a full Makie backend over the shared Canvas2D draw layer (",
-                c("CanvasMakie.activate!()"),
-                ", ",
-                c("colorbuffer"),
-                ", ",
-                c("backend_show"),
-                ") for server-side PNG rendering and Makie 2D reference testing. See ",
-                A(
-                    :href =>
-                        "https://github.com/GroupTherapyOrg/WasmMakie.jl/blob/main/CanvasMakie/CONFORMANCE.md",
-                    :target => "_blank",
-                    :rel => "noopener noreferrer",
-                    :class => "wm-link",
-                    "CanvasMakie/CONFORMANCE.md",
-                ),
-                " for the backend conformance matrix.",
+        section(
+            "canvasmakie", "PNG files on a server",
+            prose(
+                "The repository also holds CanvasMakie, a Makie backend that draws with the same code and writes PNG files. Its ",
+                ext("https://github.com/GroupTherapyOrg/WasmMakie.jl/blob/main/CanvasMakie/CONFORMANCE.md", "test results"),
+                " compare it with Makie's reference images.",
             ),
         ),
     )
-
     return PageWithTOC(sections, body)
 end

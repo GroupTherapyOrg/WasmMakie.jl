@@ -88,6 +88,8 @@ const _SPECIAL_RECORDING_OPS = (
     :width,
     :height,
     :device_pixel_ratio,
+    :pixel_scale,
+    :img_buf_push,
 )
 
 for op in CANVAS_OPS
@@ -141,6 +143,27 @@ for op in CANVAS_OPS
             )
             return Int64(0)
         end
+    end
+end
+
+"""
+Draws outlines where the wrapped context would fill: text drawn through it is stroked with
+the current line width and stroke color.
+"""
+struct OutlineCtx{C} <: AbstractCtx
+    inner::C
+end
+for op in CANVAS_OPS
+    args = [
+        Expr(:(::), a, T === WasmTarget.WasmExternRef ? String : T) for (a, T) in op.args
+    ]
+    names = [a for (a, T) in op.args]
+    target = op.name === :fill_text_str ? :stroke_text_str :
+        op.name === :fill_nonzero || op.name === :fill_evenodd ? :stroke : op.name
+    if op.name === :set_fill_rgba
+        @eval $(op.name)(::OutlineCtx, $(args...)) = Int64(0)
+    else
+        @eval $(op.name)(outline::OutlineCtx, $(args...)) = $target(getfield(outline, :inner), $(names...))
     end
 end
 
@@ -240,6 +263,19 @@ end
 function height(ctx::RecordingCtx)
     push!(ctx.commands, Command(:height, Float64[], Int64[]))
     return ctx.canvas_h
+end
+
+function pixel_scale(ctx::RecordingCtx)
+    push!(ctx.commands, Command(:pixel_scale, Float64[], Int64[]))
+    return ctx.dpr
+end
+
+# Recorded as the equivalent `img_buf_push_rgba`, which serializes compactly.
+function img_buf_push(ctx::RecordingCtx, rgba::Float64)
+    v = UInt32(rgba)
+    return img_buf_push_rgba(
+        ctx, Int64(v & 0xff), Int64((v >> 8) & 0xff), Int64((v >> 16) & 0xff), Int64(v >> 24),
+    )
 end
 
 function device_pixel_ratio(ctx::RecordingCtx)

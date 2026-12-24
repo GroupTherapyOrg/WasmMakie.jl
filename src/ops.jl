@@ -33,6 +33,22 @@ const I = Int64
 const E = WasmTarget.WasmExternRef
 
 const CANVAS_OPS = CanvasOp[
+    # ── frame ────────────────────────────────────────────────────────────
+    # First call of every `render!`: lets a presenter match its buffer to the
+    # device pixels the canvas covers right now.
+    CanvasOp(
+        :begin_frame,
+        [],
+        I,
+        "() => { if (target && target.wasmmakieBegin) target.wasmmakieBegin(); return 0n; }",
+    ),
+    # Device pixels per figure unit, so rasterized content matches the screen.
+    CanvasOp(
+        :pixel_scale,
+        [],
+        F,
+        "() => { const m = ctx.getTransform(); const s = Math.hypot(m.a, m.b); return s > 0 ? s : 1; }",
+    ),
     # ── paths ────────────────────────────────────────────────────────────
     CanvasOp(:begin_path, [], I, "() => { ctx.beginPath(); return 0n; }"),
     CanvasOp(:close_path, [], I, "() => { ctx.closePath(); return 0n; }"),
@@ -293,13 +309,21 @@ const CANVAS_OPS = CanvasOp[
         :img_buf_new,
         [:w => I, :h => I],
         I,
-        "(w, h) => { S.imgW = Number(w); S.imgH = Number(h); S.img = new Uint8ClampedArray(S.imgW * S.imgH * 4); S.imgI = 0; return 0n; }",
+        "(w, h) => { S.imgW = Number(w); S.imgH = Number(h); S.img = new Uint8ClampedArray(S.imgW * S.imgH * 4); S.img32 = new Uint32Array(S.img.buffer); S.imgI = 0; return 0n; }",
     ),
     CanvasOp(
         :img_buf_push_rgba,
         [:r => I, :g => I, :b => I, :a => I],
         I,
         "(r, g, b, a) => { S.img[S.imgI++] = Number(r); S.img[S.imgI++] = Number(g); S.img[S.imgI++] = Number(b); S.img[S.imgI++] = Number(a); return 0n; }",
+    ),
+    # One pixel as a single number, r + 2^8 g + 2^16 b + 2^24 a: much cheaper to
+    # pass than four Int64 (BigInt) arguments.
+    CanvasOp(
+        :img_buf_push,
+        [:rgba => F],
+        I,
+        "(v) => { S.img32[S.imgI >> 2] = v; S.imgI += 4; return 0n; }",
     ),
     CanvasOp(
         :put_image_buf,
@@ -453,13 +477,32 @@ function js_glue()
         out = """
 function canvas2d_imports(target) {
   const ctx = (target && target.getContext) ? target.getContext('2d') : target;
-  const S = { grads: [], buf: '', dash: [], img: null, imgW: 0, imgH: 0, imgI: 0, oc: null, octx: null, ocW: 0, ocH: 0,
-              fonts: ['"WasmMakie Heros", "DejaVu Sans", sans-serif', '"DejaVu Sans", "WasmMakie Heros", sans-serif', 'ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace', '"Computer Modern", "Latin Modern Roman", Georgia, serif'],
+  const S = { grads: [], buf: '', dash: [], img: null, img32: null, imgW: 0, imgH: 0, imgI: 0, oc: null, octx: null, ocW: 0, ocH: 0,
+              fonts: ['"WasmMakie Heros", "DejaVu Sans", sans-serif', '"DejaVu Sans", "WasmMakie Heros", sans-serif', 'ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace', '"WasmMakie Modern", "Computer Modern", "Latin Modern Roman", Georgia, serif'],
               font: { fam: 0, size: 10, weight: 400, italic: 0 } };
   const setFont = () => { ctx.font = (S.font.italic ? 'italic ' : '') + S.font.weight + ' ' + S.font.size + 'px ' + (S.fonts[S.font.fam] || S.fonts[0]); };
-  return {
+  const ops = {
 $entries
   };
+  // While the fonts are still on their way, keep the calls of the latest frame and
+  // draw it once more with the right font.
+  if ((typeof globalThis !== 'undefined') && globalThis.__wasmmakieFontsPending > 0) {
+    let calls = [];
+    for (const name of Object.keys(ops)) {
+      const op = ops[name], first = name === 'begin_frame';
+      ops[name] = (...args) => {
+        if (calls) { if (first) calls = []; calls.push(op, args); }
+        return op(...args);
+      };
+    }
+    canvas2d_load_fonts([]).then(() => {
+      const again = calls;
+      calls = null;
+      for (let i = 0; i < again.length; i += 2) again[i](...again[i + 1]);
+      if (again.length && target && target.wasmmakiePresent) target.wasmmakiePresent();
+    });
+  }
+  return ops;
 }
 function canvas2d_setup_hidpi(canvas, cssWidth, cssHeight, dpr) {
   const ratio = dpr || ((typeof devicePixelRatio !== 'undefined') ? devicePixelRatio : 1);
@@ -503,14 +546,43 @@ function canvas2d_present_frame(front, frame, width, height, token) {
   return front;
 }
 function canvas2d_frame_presenter(front) {
-  let frame = canvas2d_create_back_buffer(front.width, front.height);
+  // The figure keeps its own size (the canvas width/height attributes); the pixel
+  // buffers get exactly the device pixels the canvas covers on screen.
+  let figW = Math.max(1, Number(front.width) || 1), figH = Math.max(1, Number(front.height) || 1);
+  let setW = front.width, setH = front.height, styled = false;
+  const frame = canvas2d_create_back_buffer(figW, figH);
   let requested = 0, presented = 0, scheduled = false;
-  const sync_size = () => {
-    const fw = Math.max(1, Number(front.width) || 1);
-    const fh = Math.max(1, Number(front.height) || 1);
-    if (frame.width !== fw) frame.width = fw;
-    if (frame.height !== fh) frame.height = fh;
+  const css_width = () => (front.getBoundingClientRect ? front.getBoundingClientRect().width : 0);
+  const fit = () => {
+    if (front.width !== setW || front.height !== setH) { // resized by the page
+      figW = Math.max(1, Number(front.width) || 1);
+      figH = Math.max(1, Number(front.height) || 1);
+      styled = false;
+    }
+    const dpr = (typeof devicePixelRatio !== 'undefined' && devicePixelRatio) || 1;
+    let k = Math.min(4, Math.max(0.25, (css_width() || figW) * dpr / figW));
+    k = Math.min(k, Math.sqrt(1.6e7 / (figW * figH)));
+    const w = Math.max(1, Math.round(figW * k)), h = Math.max(1, Math.round(figH * k));
+    if (!styled && front.style) {
+      styled = true;
+      const before = css_width();
+      front.style.aspectRatio = figW + ' / ' + figH;
+      front.width = w;
+      front.height = h;
+      if (Math.abs(css_width() - before) > 0.5) { // sized by its attributes, not by CSS
+        front.style.width = figW + 'px';
+        front.style.maxWidth = '100%';
+        front.style.height = 'auto';
+      }
+    }
+    if (frame.width !== w) frame.width = w;
+    if (frame.height !== h) frame.height = h;
+    setW = front.width;
+    setH = front.height;
+    const ctx = frame.getContext('2d');
+    if (ctx) ctx.setTransform(w / figW, 0, 0, h / figH, 0, 0);
   };
+  frame.wasmmakieBegin = fit;
   const present = () => {
     const token = ++requested;
     if (!scheduled) {
@@ -519,13 +591,16 @@ function canvas2d_frame_presenter(front) {
         scheduled = false;
         const latest = requested;
         canvas2d_present_frame(front, frame, frame.width, frame.height, latest);
+        setW = front.width;
+        setH = front.height;
         presented = latest;
       });
     }
     return token;
   };
+  frame.wasmmakiePresent = present;
   return {
-    get target() { sync_size(); return frame; },
+    get target() { fit(); return frame; },
     present,
     get requested() { return requested; },
     get presented() { return presented; },

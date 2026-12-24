@@ -32,6 +32,7 @@ function _poly_stroke!(
     set_stroke_rgba(ctx, 255.0 * sr, 255.0 * sg, 255.0 * sb, sa)
     set_line_width(ctx, strokewidth)
     stroke(ctx)
+    _end_dash!(ctx, pattern)
     return nothing
 end
 

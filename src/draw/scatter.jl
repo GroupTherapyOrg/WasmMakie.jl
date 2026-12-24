@@ -152,14 +152,7 @@ command stream (the billboard cow.png test: 96 markers × 160K pixels)."
 function marker_image_buffer!(ctx, pixels::Vector{NTuple{4, Float64}}, w::Int64, h::Int64)
     img_buf_new(ctx, w, h)
     for k in 1:(w * h)
-        r, g, b, a = pixels[k]
-        img_buf_push_rgba(
-            ctx,
-            round(Int64, 255.0 * r),
-            round(Int64, 255.0 * g),
-            round(Int64, 255.0 * b),
-            round(Int64, 255.0 * a),
-        )
+        _push_img_pixel!(ctx, pixels[k])
     end
     return nothing
 end
@@ -248,6 +241,7 @@ function draw_marker_path!(
 )
     _marker_frame!(ctx, x, y, m11, m12, m21, m22)
     scale_xy(ctx, 1.0, -1.0) # BezierPath y-up → canvas y-down (as CairoMakie)
+    strokewidth > 0.0 && set_miter_limit(ctx, 2.0) # blunt tips below 60°, as in CairoMakie
     begin_path(ctx)
     draw_path!(ctx, codes, coords)
     _fill_stroke!(

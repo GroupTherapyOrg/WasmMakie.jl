@@ -113,7 +113,14 @@ function locateticks(
         edge = EdgeInteger(step, offset)
         low = le(edge, _vmin - best_vmin)
         high = ge(edge, _vmax - best_vmin)
-        ticks = collect(Float64, (low:high) .* step .+ best_vmin)
+        # A plain loop: Julia's float ranges cost a wasm module much more code. The final
+        # rounding gives the same ticks.
+        empty!(ticks)
+        k = low
+        while k <= high
+            push!(ticks, k * step + best_vmin)
+            k += 1.0
+        end
 
         nticks = 0
         for t in ticks
@@ -135,7 +142,11 @@ function locateticks(
         (vmin <= x <= vmax) && push!(vals, x)
     end
 
-    exponent = floor(Int, minimum(log10.(abs.(diff(vals)))))
+    gap = Inf
+    for i in 2:length(vals)
+        gap = min(gap, abs(vals[i] - vals[i - 1]))
+    end
+    exponent = floor(Int, log10(gap))
     d = max(0, -exponent + 1)
     return round.(vals; digits = d)
 end

@@ -1,6 +1,4 @@
-# HeroPlot.jl: Live interactive WasmGC @island on the landing page.
-# Compiles pure-Julia WasmMakie plotting code (Figure, Axis, lines!, band!,
-# scatter!, hlines!, axislegend, heatmap!, Colorbar) to external WasmGC.
+# HeroPlot.jl: the 2D figure on the home page.
 
 import WasmMakie as WM
 using WasmMakie: band!, heatmap!, hlines!, lines!, scatter!
@@ -16,92 +14,30 @@ function _select_hero_colormap(idx::Int64)::WM.ColormapSpec
     return WM.to_colormap_spec(:viridis)
 end
 
-function _build_hero_figure(freq_i::Int64, damp_pct::Int64, cmap_i::Int64)
-    freq = Float64(freq_i)
+function _build_hero_figure(freq::Int64, damp_pct::Int64, cmap_i::Int64)
     damp = Float64(damp_pct) / 100.0
-    cmap = _select_hero_colormap(cmap_i)
+    wave(t) = exp(-damp * t) * sin(freq * t)
 
-    fig = WM.Figure(size = (960.0, 380.0))
-
-    # Left panel: damped harmonic response + confidence band + sample points
-    ax1 = WM.Axis(
-        fig[1, 1];
-        title = "Damped Signal & Confidence Band",
-        xlabel = "t",
-        ylabel = "Response",
-    )
-
-    n = Int64(120)
-    ts = Float64[]
-    ys = Float64[]
-    lo = Float64[]
-    hi = Float64[]
-    i = Int64(0)
-    while i < n
-        t = Float64(i) / Float64(n - Int64(1)) * 6.0
-        env = exp(-damp * t)
-        y = env * sin(freq * t)
-        err = 0.12 + 0.14 * env
-        push!(ts, t)
-        push!(ys, y)
-        push!(lo, y - err)
-        push!(hi, y + err)
-        i = i + Int64(1)
-    end
-
-    sx = Float64[]
-    sy = Float64[]
-    ns = Int64(14)
-    j = Int64(0)
-    while j < ns
-        t = 0.25 + Float64(j) / Float64(ns - Int64(1)) * 5.5
-        y = exp(-damp * t) * sin(freq * t)
-        push!(sx, t)
-        push!(sy, y)
-        j = j + Int64(1)
-    end
-
-    band!(ax1, ts, lo, hi; color = (WM.Cycled(1), 0.22))
+    fig = WM.Figure(size = (960, 380))
+    ax1 = WM.Axis(fig[1, 1]; title = "Damped wave", xlabel = "t", ylabel = "y")
+    ts = collect(range(0.0, 6.0; length = 120))
+    ys = wave.(ts)
+    err = 0.12 .+ 0.14 .* exp.(-damp .* ts)
+    samples = collect(range(0.25, 5.75; length = 14))
+    band!(ax1, ts, ys .- err, ys .+ err; color = (WM.Cycled(1), 0.22))
     lines!(ax1, ts, ys; linewidth = 2.2, color = WM.Cycled(1), label = "model")
-    scatter!(ax1, sx, sy; markersize = 7.0, color = WM.Cycled(2), label = "samples")
+    scatter!(ax1, samples, wave.(samples); color = WM.Cycled(2), label = "samples")
     hlines!(ax1, [0.0]; color = (:gray, 0.65), linestyle = :dash)
     WM.axislegend(ax1; position = :rt)
 
-    # Right panel: 2D interference field + linked Colorbar
-    ax2 = WM.Axis(fig[1, 2]; title = "2D Interference Field", xlabel = "x", ylabel = "y")
-
-    nx = Int64(28)
-    ny = Int64(20)
-    xh = Float64[]
-    ex = Int64(0)
-    while ex <= nx
-        push!(xh, Float64(ex) / Float64(nx) * 6.283185307179586)
-        ex = ex + Int64(1)
-    end
-    yh = Float64[]
-    ey = Int64(0)
-    while ey <= ny
-        push!(yh, Float64(ey) / Float64(ny) * 3.141592653589793)
-        ey = ey + Int64(1)
-    end
-
-    vals = Float64[]
-    cy = Int64(0)
-    while cy < ny
-        y = (Float64(cy) + 0.5) / Float64(ny) * 3.141592653589793
-        cx = Int64(0)
-        while cx < nx
-            x = (Float64(cx) + 0.5) / Float64(nx) * 6.283185307179586
-            r = sqrt((x - 3.141592653589793)^2 + (y - 1.5707963267948966)^2)
-            push!(vals, exp(-damp * 0.45 * r) * sin(freq * 0.5 * x) * cos(freq * 0.5 * y))
-            cx = cx + Int64(1)
-        end
-        cy = cy + Int64(1)
-    end
-
-    hm = heatmap!(ax2, xh, yh, vals, nx, ny; colormap = cmap)
-    WM.Colorbar(fig[1, 3], hm; label = "Field")
-
+    ax2 = WM.Axis(fig[1, 2]; title = "Interference", xlabel = "x", ylabel = "y")
+    xs = collect(range(0.0, 2pi; length = 90))
+    zs = Float64[
+        exp(-0.45 * damp * hypot(x - pi, y - pi)) * sin(freq * x / 2) * cos(freq * y / 2)
+        for x in xs, y in xs
+    ]
+    hm = heatmap!(ax2, xs, xs, zs; colormap = _select_hero_colormap(cmap_i))
+    WM.Colorbar(fig[1, 3], hm)
     return fig
 end
 

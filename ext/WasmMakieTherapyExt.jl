@@ -28,7 +28,7 @@ function __init__()
         Therapy.register_canvas_provider!(
             name = "WasmMakie",
             import_specs = WasmMakie.import_specs,
-            js_glue = WasmMakie.js_glue,
+            js_glue = WasmMakie.live_js_glue,
         )
     end
 end
@@ -45,7 +45,7 @@ function Therapy.render_html!(io::IO, fig::WasmMakie.Figure, ctx::Therapy.SSRCon
     first = _needs_shared_assets!(ctx)
     print(
         io,
-        WasmMakie.html_snippet(fig; fonts = first, runtime = first, hidpi = true),
+        WasmMakie.html_snippet(fig; fonts = first || :extra, runtime = first, hidpi = true),
     )
     return nothing
 end

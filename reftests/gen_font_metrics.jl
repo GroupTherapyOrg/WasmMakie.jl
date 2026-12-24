@@ -7,7 +7,7 @@
 # (src/types.jl): ink bbox from get_extent, ascender/descender(font),
 # lineheight base font.height/units_per_EM. Canvas-semantics signs:
 # left = −leftinkbound (actualBoundingBoxLeft), descent = −bottominkbound.
-import Makie
+import CairoMakie: Makie
 const FreeTypeAbstraction = Makie.FreeTypeAbstraction
 const FTFont = FreeTypeAbstraction.FTFont
 
@@ -20,6 +20,10 @@ const FACES = [
     ("WasmMakieHeros-Italic.woff2", "WasmMakie Heros Italic (fam 0, w<700, italic)"),
     ("WasmMakieHeros-BoldItalic.woff2", "WasmMakie Heros BoldItalic (fam 0, w≥700, italic)"),
     ("DejaVuSans.ttf", "DejaVu Sans (fam 1)"),
+    ("WasmMakieModern-Regular.woff2", "WasmMakie Modern Regular (fam 3, w<700, upright)"),
+    ("WasmMakieModern-Bold.woff2", "WasmMakie Modern Bold (fam 3, w≥700, upright)"),
+    ("WasmMakieModern-Italic.woff2", "WasmMakie Modern Italic (fam 3, w<700, italic)"),
+    ("WasmMakieModern-BoldItalic.woff2", "WasmMakie Modern BoldItalic (fam 3, w≥700, italic)"),
 ]
 
 # tick/axis-label charset: printable ASCII + MINUS SIGN + MULTIPLICATION SIGN
@@ -31,7 +35,7 @@ println(io, """
 # regenerate with reftests/gen_font_metrics.jl. License: fonts under
 # assets/fonts/LICENSES.md; tables are derived data.
 #
-# T-004 deterministic metric tables: per-em glyph metrics for the 5 bundled
+# T-004 deterministic metric tables: per-em glyph metrics for the 9 bundled
 # faces over the tick-label charset (ASCII 32–126 + − U+2212 + × U+00D7).
 # `TableExtents` serves these through the same `glyph_extent!` interface the
 # vendored layouting consumes — host and wasm read the SAME consts, so text
@@ -97,15 +101,28 @@ function _metric_cp_index(cp::Int64)
     return Int64(63 - 31)  # '?'
 end
 
-"1-based face index from the set_font triple; fam ≥ 2 (monospace) falls back to face 1."
+"Width of a character beyond ASCII at size 1, or 0 when it is not in the table."
+function _wide_width(cp::Int64, fi::Int64)::Float64
+    fi == 5 && return 0.0
+    at = Int64(0)
+    for (first, n) in WIDE_RUNS
+        cp < first && return 0.0
+        if cp < first + n
+            widths = WIDE_WIDTHS[fi > 5 ? fi - 1 : fi]
+            k = 2 * (at + cp - first)
+            return 0.001 * Float64(92 * _wide_digit(codeunit(widths, k + 1)) + _wide_digit(codeunit(widths, k + 2)))
+        end
+        at += n
+    end
+    return 0.0
+end
+_wide_digit(b::UInt8)::Int64 = Int64(b) - 32 - (b > 0x22) - (b > 0x24) - (b > 0x5c)
+
+"1-based face index from the set_font triple: DejaVu Sans is 5, the serif family 6 to 9, everything else 1 to 4."
 function _metric_face_index(fam::Int64, weight::Int64, italic::Int64)
     fam == 1 && return Int64(5)
-    bold = weight >= 700
-    it = italic != 0
-    bold && it && return Int64(4)
-    it && return Int64(3)
-    bold && return Int64(2)
-    return Int64(1)
+    first = fam == 3 ? Int64(6) : Int64(1)
+    return first + Int64(weight >= 700) + 2 * Int64(italic != 0)
 end
 
 \"\"\"
@@ -124,6 +141,10 @@ function glyph_extent!(::TableExtents, ctx, cp::Int64, fam::Int64,
     g = GLYPH_METRICS[(fi - 1) * METRIC_NCPS + ci]
     f = FACE_METRICS[fi]
     s = 1.0e-4
+    if ci == 32 && cp != 63
+        w = _wide_width(cp, fi)
+        w > 0.0 && return GlyphExtent(w, f[1], 0.0, 0.0, w, f[1], f[2], f[3])
+    end
     return GlyphExtent(
         Float64(g[1]) * s,
         Float64(g[2]) * s,

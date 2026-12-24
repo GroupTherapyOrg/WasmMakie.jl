@@ -118,114 +118,48 @@ end
 )
 @inline _gray_pct(p::Float64) = (p, p, p, 1.0)
 
-function _named_color_grays(s::Symbol)::NTuple{4, Float64}
-    (s === :gray5 || s === :grey5) && return _gray_pct(0.05)
-    (s === :gray10 || s === :grey10) && return _gray_pct(0.1)
-    (s === :gray15 || s === :grey15) && return _gray_pct(0.15)
-    (s === :gray20 || s === :grey20) && return _gray_pct(0.2)
-    (s === :gray21 || s === :grey21) && return _gray_pct(0.21)
-    (s === :gray25 || s === :grey25) && return _gray_pct(0.25)
-    (s === :gray30 || s === :grey30) && return _gray_pct(0.3)
-    (s === :gray31 || s === :grey31) && return _gray_pct(0.31)
-    (s === :gray35 || s === :grey35) && return _gray_pct(0.35)
-    (s === :gray40 || s === :grey40) && return _gray_pct(0.4)
-    (s === :gray45 || s === :grey45) && return _gray_pct(0.45)
-    (s === :gray50 || s === :grey50) && return _gray_pct(0.5)
-    (s === :gray55 || s === :grey55) && return _gray_pct(0.55)
-    (s === :gray60 || s === :grey60) && return _gray_pct(0.6)
-    (s === :gray65 || s === :grey65) && return _gray_pct(0.65)
-    (s === :gray70 || s === :grey70) && return _gray_pct(0.7)
-    (s === :gray75 || s === :grey75) && return _gray_pct(0.75)
-    (s === :gray80 || s === :grey80) && return _gray_pct(0.8)
-    (s === :gray85 || s === :grey85) && return _gray_pct(0.85)
-    (s === :gray90 || s === :grey90) && return _gray_pct(0.9)
-    (s === :gray92 || s === :grey92) && return _gray_pct(0.92)
-    (s === :gray95 || s === :grey95) && return _gray_pct(0.95)
-    return (-1.0, -1.0, -1.0, -1.0)
+"Position of `=` after the name in `NAMED_COLORS`, or 0. A name the compiler knows is looked up once, while compiling."
+Base.@assume_effects :foldable function _find_color(name::String)::Int64
+    n = Int64(ncodeunits(name))
+    total = Int64(ncodeunits(NAMED_COLORS))
+    i = Int64(1)
+    while i <= total
+        k = Int64(0)
+        while k < n && codeunit(NAMED_COLORS, i + k) == codeunit(name, k + 1)
+            k += 1
+        end
+        k == n && codeunit(NAMED_COLORS, i + n) == UInt8('=') && return i + n
+        while codeunit(NAMED_COLORS, i) != UInt8(';')
+            i += 1
+        end
+        i += 1
+    end
+    return Int64(0)
 end
 
-function _named_color_css_ext(s::Symbol)::NTuple{4, Float64}
-    s === :steelblue && return _rgb255(70, 130, 180)
-    s === :crimson && return _rgb255(220, 20, 60)
-    s === :coral && return _rgb255(255, 127, 80)
-    s === :teal && return _rgb255(0, 128, 128)
-    s === :navy && return _rgb255(0, 0, 128)
-    s === :maroon && return _rgb255(128, 0, 0)
-    s === :olive && return _rgb255(128, 128, 0)
-    s === :lime && return _rgb255(0, 255, 0)
-    s === :aqua && return _rgb255(0, 255, 255)
-    s === :fuchsia && return _rgb255(255, 0, 255)
-    s === :silver && return _rgb255(192, 192, 192)
-    s === :gold && return _rgb255(255, 215, 0)
-    s === :indigo && return _rgb255(75, 0, 130)
-    s === :violet && return _rgb255(238, 130, 238)
-    s === :pink && return _rgb255(255, 192, 203)
-    s === :brown && return _rgb255(165, 42, 42)
-    s === :salmon && return _rgb255(250, 128, 114)
-    s === :tomato && return _rgb255(255, 99, 71)
-    s === :firebrick && return _rgb255(178, 34, 34)
-    s === :darkred && return _rgb255(139, 0, 0)
-    s === :darkblue && return _rgb255(0, 0, 139)
-    s === :darkgreen && return _rgb255(0, 100, 0)
-    (s === :darkgray || s === :darkgrey) && return _rgb255(169, 169, 169)
-    (s === :lightgray || s === :lightgrey) && return _rgb255(211, 211, 211)
-    (s === :dimgray || s === :dimgrey) && return _rgb255(105, 105, 105)
-    (s === :slategray || s === :slategrey) && return _rgb255(112, 128, 144)
-    s === :cornflowerblue && return _rgb255(100, 149, 237)
-    s === :dodgerblue && return _rgb255(30, 144, 255)
-    s === :royalblue && return _rgb255(65, 105, 225)
-    s === :skyblue && return _rgb255(135, 206, 235)
-    s === :deepskyblue && return _rgb255(0, 191, 255)
-    s === :mediumseagreen && return _rgb255(60, 179, 113)
-    s === :seagreen && return _rgb255(46, 139, 87)
-    s === :forestgreen && return _rgb255(34, 139, 34)
-    s === :limegreen && return _rgb255(50, 205, 50)
-    s === :goldenrod && return _rgb255(218, 165, 32)
-    s === :darkorange && return _rgb255(255, 140, 0)
-    s === :orangered && return _rgb255(255, 69, 0)
-    s === :hotpink && return _rgb255(255, 105, 180)
-    s === :deeppink && return _rgb255(255, 20, 147)
-    s === :orchid && return _rgb255(218, 112, 214)
-    s === :plum && return _rgb255(221, 160, 221)
-    s === :khaki && return _rgb255(240, 230, 140)
-    s === :tan && return _rgb255(210, 180, 140)
-    s === :chocolate && return _rgb255(210, 105, 30)
-    s === :sienna && return _rgb255(160, 82, 45)
-    s === :peru && return _rgb255(205, 133, 63)
-    s === :wheat && return _rgb255(245, 222, 179)
-    s === :beige && return _rgb255(245, 245, 220)
-    s === :ivory && return _rgb255(255, 255, 240)
-    s === :linen && return _rgb255(250, 240, 230)
-    s === :snow && return _rgb255(255, 250, 250)
-    s === :whitesmoke && return _rgb255(245, 245, 245)
-    s === :gainsboro && return _rgb255(220, 220, 220)
-    return (-1.0, -1.0, -1.0, -1.0)
+"Lower case, without spaces, and with `grey` as `gray`."
+Base.@assume_effects :foldable function _color_key(name::String)::String
+    out = UInt8[]
+    for i in 1:ncodeunits(name)
+        b = codeunit(name, i)
+        b == UInt8(' ') && continue
+        UInt8('A') <= b <= UInt8('Z') && (b += 0x20)
+        k = length(out)
+        if b == UInt8('y') && k >= 3 && out[k] == UInt8('e') && out[k - 1] == UInt8('r') && out[k - 2] == UInt8('g')
+            out[k] = UInt8('a')
+        end
+        push!(out, b)
+    end
+    return String(out)
 end
 
-"Named colors the API accepts as Symbols (CSS values, matching Makie.to_color)."
-function named_color(s::Symbol)::NTuple{4, Float64}
-    s === :black && return (0.0, 0.0, 0.0, 1.0)
-    s === :white && return (1.0, 1.0, 1.0, 1.0)
-    s === :red && return (1.0, 0.0, 0.0, 1.0)
-    s === :green && return (0.0, 128.0 / 255.0, 0.0, 1.0)
-    s === :blue && return (0.0, 0.0, 1.0, 1.0)
-    s === :orange && return (1.0, 165.0 / 255.0, 0.0, 1.0)
-    s === :purple && return (128.0 / 255.0, 0.0, 128.0 / 255.0, 1.0)
-    (s === :gray || s === :grey) && return (
-        128.0 / 255.0,
-        128.0 / 255.0,
-        128.0 / 255.0,
-        1.0,
-    )
-    s === :cyan && return (0.0, 1.0, 1.0, 1.0)
-    s === :magenta && return (1.0, 0.0, 1.0, 1.0)
-    s === :yellow && return (1.0, 1.0, 0.0, 1.0)
+"Color by name: all names Makie knows (X11 and SVG), and `:transparent`."
+Base.@assume_effects :foldable function named_color(s::Symbol)::NTuple{4, Float64}
     s === :transparent && return (0.0, 0.0, 0.0, 0.0)
-    g = _named_color_grays(s)
-    g[1] >= 0.0 && return g
-    e = _named_color_css_ext(s)
-    e[1] >= 0.0 && return e
-    error("WasmMakie: unknown named color :$s — pass an (r, g, b, a) tuple or hex string")
+    i = _find_color(_color_key(String(s)))
+    i == 0 && error(_msg("WasmMakie: unknown named color :", s, " — pass an (r, g, b, a) tuple or hex string"))
+    at(k) = Float64(16 * _hex_digit(codeunit(NAMED_COLORS, i + k)) + _hex_digit(codeunit(NAMED_COLORS, i + k + 1))) / 255.0
+    return (at(1), at(3), at(5), 1.0)
 end
 
 @inline function _hex_digit(b::UInt8)::Int64
@@ -300,7 +234,7 @@ function _parse_hex_color(s::String)::NTuple{4, Float64}
             Float64(a1 * 16 + a2) / 255.0,
         )
     end
-    error("WasmMakie: invalid hex color string \"$s\"")
+    error(_msg("WasmMakie: invalid hex color string \"", s, "\""))
 end
 
 function _color_from_string(s::String)::NTuple{4, Float64}

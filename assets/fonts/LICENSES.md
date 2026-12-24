@@ -37,6 +37,13 @@ Copyright 2006, 2009 for TeX Gyre extensions by B. Jackowski and J.M. Nowacki
 % is part of all distributions of LaTeX version 2006/05/20 or later.
 
 
+# WasmMakie Modern (Derived from New Computer Modern)
+
+Files: `WasmMakieModern-Regular.woff2`, `WasmMakieModern-Bold.woff2`,
+`WasmMakieModern-Italic.woff2`, `WasmMakieModern-BoldItalic.woff2`. They are made from the
+New Computer Modern fonts by Antonis Tsolomitis, as shipped with MathTeXEngine.jl, under the same GUST
+Font License as above. See `MANIFEST-wasmmakie-fonts.txt` for the changes.
+
 # DejaVu Sans (`DejaVuSans.ttf`, unmodified opt-in via `full_fonts = true`)
 
 Fonts are © Bitstream (see below). DejaVu changes are in public domain. Explanation
