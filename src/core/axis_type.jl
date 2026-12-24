@@ -63,7 +63,7 @@ end
     hasfield(Axis, s) && return getfield(ax, s)
     return _axis_property(ax, Val{s}())
 end
-@inline _axis_property(ax::Axis, ::Val{S}) where {S} = getfield(getfield(ax, :attrs), S)
+@inline _axis_property(ax::Axis, ::Val{S}) where {S} = getproperty(getfield(ax, :attrs), S)
 # Names from before axis legends were blocks of their own.
 _axis_property(ax::Axis, ::Val{:legend_active}) = !isempty(getfield(ax, :legends))
 _axis_property(ax::Axis, ::Val{:legend_halign}) =

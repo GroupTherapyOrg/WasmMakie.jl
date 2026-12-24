@@ -788,7 +788,7 @@ end
     hasfield(Axis3, s) && return getfield(ax, s)
     s === :scene && return ax # Makie keeps the plots in a scene; here the axis itself holds them
     s === :font_family && return getfield(getfield(ax, :fonts), :regular).family
-    return getfield(getfield(ax, :attrs), s)
+    return getproperty(getfield(ax, :attrs), s)
 end
 @inline Base.setproperty!(ax::Axis3, s::Symbol, v) = _set_axis3!(ax, Val{s}(), v)
 function _set_axis3!(ax::Axis3, ::Val{S}, v) where {S}

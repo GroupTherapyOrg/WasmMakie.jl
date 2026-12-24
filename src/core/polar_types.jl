@@ -19,7 +19,7 @@ end
 @inline function Base.getproperty(po::PolarAxis, s::Symbol)
     hasfield(PolarAxis, s) && return getfield(po, s)
     s === :legends && return getfield(getfield(po, :plots), :legends)
-    return getfield(getfield(po, :attrs), s)
+    return getproperty(getfield(po, :attrs), s)
 end
 @inline function Base.setproperty!(po::PolarAxis, s::Symbol, v)
     hasfield(PolarAxis, s) && return setfield!(po, s, convert(fieldtype(PolarAxis, s), v))

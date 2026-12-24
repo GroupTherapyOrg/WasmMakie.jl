@@ -154,8 +154,8 @@ for (fname, p, spine, opposite, flip_label) in (
         (:_xaxis_style, :x, :bottomspine, :topspine, false),
         (:_yaxis_style, :y, :leftspine, :rightspine, true),
     )
-    f(name) = :(getfield(a, $(QuoteNode(Symbol(p, name)))))
-    side(prefix, name) = :(getfield(a, $(QuoteNode(Symbol(prefix, name)))))
+    f(name) = :(getproperty(a, $(QuoteNode(Symbol(p, name)))))
+    side(prefix, name) = :(getproperty(a, $(QuoteNode(Symbol(prefix, name)))))
     @eval function $fname(a::AxisAttrs, fonts::ThemeFonts, dim::DimSpec)::LineAxisStyle
         flipped = $(f(:axisposition)) == Int64(1)
         return LineAxisStyle(

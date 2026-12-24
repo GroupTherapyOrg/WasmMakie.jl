@@ -130,7 +130,7 @@ for T in (:Colorbar, :Label, :Box, :Legend)
     @eval begin
         @inline function Base.getproperty(b::$T, s::Symbol)
             hasfield($T, s) && return getfield(b, s)
-            return getfield(getfield(b, :attrs), s)
+            return getproperty(getfield(b, :attrs), s)
         end
         @inline function Base.setproperty!(b::$T, s::Symbol, v)
             if hasfield($T, s)

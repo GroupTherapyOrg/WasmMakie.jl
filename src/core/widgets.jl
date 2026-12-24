@@ -250,7 +250,7 @@ _theme_value(::Val{:VAlign}, o::PlotOverride, current) =
     hasfield(W, s) && return getfield(w, s)
     return _widget_get(w, Val{s}())
 end
-_widget_get(w::AbstractWidget, ::Val{S}) where {S} = getfield(getfield(w, :attrs), S)
+_widget_get(w::AbstractWidget, ::Val{S}) where {S} = getproperty(getfield(w, :attrs), S)
 @inline function Base.setproperty!(w::AbstractWidget, s::Symbol, v)
     _widget_set!(w, Val{s}(), v)
     _refresh!(w)

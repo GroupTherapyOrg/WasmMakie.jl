@@ -126,7 +126,7 @@ struct Dim3Style
     labelalign::NTuple{2, Float64}
 end
 for d in (:x, :y, :z)
-    args = [:(getfield(a, $(QuoteNode(Symbol(d, f))))) for f in fieldnames(Dim3Style)]
+    args = [:(getproperty(a, $(QuoteNode(Symbol(d, f))))) for f in fieldnames(Dim3Style)]
     @eval $(Symbol(:_dim3_, d))(a::Axis3Attrs) = Dim3Style($(args...))
 end
 

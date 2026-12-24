@@ -1166,6 +1166,29 @@ function e001_show()
     return Int64(0)
 end
 
+@testset "a compiled figure can store every settings table" begin
+    # Over 2,024 bytes Julia gives an object its own memory. On Linux that is at a low
+    # address, and WasmTarget refuses to compile a figure whose theme is stored there.
+    tables = filter(T -> T isa DataType && T <: WasmMakie.AttributeTable && isconcretetype(T),
+        [getfield(WasmMakie, n) for n in names(WasmMakie; all = true) if isdefined(WasmMakie, n)])
+    @test length(tables) >= 10
+    for T in vcat(tables, [WasmMakie.Theme, WasmMakie.Palette, WasmMakie.PlotStyle])
+        @test sizeof(T) <= 2024
+    end
+    a = WasmMakie.AxisAttrs()
+    @test a.xticks isa WasmMakie.TickSpec
+    b = copy(a)
+    WasmMakie._setattrs!(b, (; xticks = [1.0, 2.0]))
+    @test b.xticks.values == [1.0, 2.0] && isempty(a.xticks.values)
+    # reading a setting gives its value, never the box around it
+    fig = Figure()
+    blocks = Any[Axis(fig[1, 1]), Axis3(fig[1, 2]), PolarAxis(fig[1, 3]), Colorbar(fig[2, 1]),
+        Label(fig[2, 2], "a"), Box(fig[2, 3]), Slider(fig[3, 1]), Menu(fig[3, 2]; options = ["a"])]
+    for block in blocks, name in fieldnames(typeof(getfield(block, :attrs)))
+        @test !(getproperty(block, name) isa WasmMakie.Kept)
+    end
+end
+
 @testset "embedding contract GA (E-001)" begin
     fig = Figure(size = (200, 150))
     lines!(Axis(fig[1, 1]), [0.0, 1.0, 2.0], [0.0, 1.0, 0.5]; color = :red)

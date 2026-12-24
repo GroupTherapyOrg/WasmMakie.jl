@@ -104,6 +104,20 @@ end
 const NO_GRID = ColorGrid(Int64(0), Float64[], RGBA4[])
 const NO_SHAPE = ShapeMesh(NTuple{3, Float64}[], NTuple{3, Float64}[], Int64[], Float64[])
 
+"""
+A large setting that a table keeps by reference. Reading it from the table gives the value itself.
+
+Julia gives an object over 2,024 bytes its own memory, at a low address on Linux, and
+WasmTarget cannot store an object from there in a module. This keeps every table smaller.
+"""
+mutable struct Kept{T}
+    const value::T
+end
+Base.convert(::Type{Kept{T}}, v::T) where {T} = Kept{T}(v)
+@inline _kept(v) = v
+@inline _kept(v::Kept) = v.value
+@inline Base.getproperty(a::AttributeTable, s::Symbol) = _kept(getfield(a, s))
+
 const _KIND_STORAGE = Dict{Symbol, Any}(
     :Col => RGBA4,
     :Num => Float64,
@@ -120,8 +134,8 @@ const _KIND_STORAGE = Dict{Symbol, Any}(
     :Flags2 => NTuple{2, Bool},
     :Font => FontSpec,
     :OptAlign => NTuple{2, Float64}, # (NaN, NaN) = automatic
-    :Ticks => TickSpec,
-    :Fmt => TickFormat,
+    :Ticks => Kept{TickSpec},
+    :Fmt => Kept{TickFormat},
     :MinorTicks => MinorTickSpec,
     :Scale => ScaleSpec,
     :OptFlag => Int64, # -1 = automatic, 0 = false, 1 = true
@@ -135,7 +149,7 @@ const _KIND_STORAGE = Dict{Symbol, Any}(
     :TextTurn => NTuple{2, Float64}, # (mode, angle)
     :Turn => Float64, # :horizontal, :vertical or an angle
     :Side => Int64, # -1 = automatic, 0 = down, 1 = up
-    :Align => AlignMode,
+    :Align => Kept{AlignMode},
     :Range => NTuple{2, Float64}, # NaN = automatic
     :Box2 => NTuple{4, Float64}, # x and y limits
     :Grid => ColorGrid,
@@ -470,7 +484,7 @@ end
         q = QuoteNode(name)
         push!(
             body.args,
-            :(setfield!(a, $q, attr_convert(attr_kind(A, Val{$q}()), getfield(nt, $q)))),
+            :(setfield!(a, $q, convert($(fieldtype(A, i)), attr_convert(attr_kind(A, Val{$q}()), getfield(nt, $q))))),
             :(setfield!(a, $word, getfield(a, $word) | $bit)),
         )
     end

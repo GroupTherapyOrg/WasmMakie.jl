@@ -101,7 +101,7 @@ function check()
                 ex = ex.args[4]
             end
             v = Core.eval(M, ex)
-            matches(K, getfield(table, k), v) || (bad += 1; println("DIFFERS $block.$k: Makie=$v ours=", getfield(table, k)))
+            matches(K, getproperty(table, k), v) || (bad += 1; println("DIFFERS $block.$k: Makie=$v ours=", getproperty(table, k)))
         end
     end
     println(bad == 0 ? "OK" : "FAILED", ": $n defaults compared, $bad problems; $noop interaction-only no-ops")
