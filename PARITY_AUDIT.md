@@ -21,98 +21,32 @@ The reference is Makie 0.24.17 with CairoMakie 0.15.17. "Matches" means: compare
 | `check_dates.jl`: ticks for random date ranges | 20,000, all the same |
 | `check_latex.jl`: characters of LaTeX text | 2,279, all the same |
 
-## What is missing
+## What is left out on purpose
 
-| Part of Makie | Why |
+WasmMakie follows CairoMakie: it draws a figure. In a web page, the page holds the state and calls the
+figure's function again, so the parts of Makie that keep a figure alive in a window have no place here.
+
+| Part of Makie | Instead |
 |---|---|
+| `Observable`, `@lift`, `on`, `events` | signals: the page holds the value and draws the figure again |
+| `record` | a live figure can move by itself |
+| `@recipe` | a function that calls other plots |
+| zoom and pan with the mouse, `DataInspector`, key and mouse helpers | controls on the page, connected to the limits. CairoMakie does not have these either |
 | `volume` | CairoMakie cannot draw it either |
-| `Observable`, `@lift`, `on`, `events`, `record` | the page holds the state and draws the figure again |
-| zoom and pan with the mouse, `DataInspector`, key and mouse helpers | belong to a window; CairoMakie does not have them either |
-| `@recipe` | needs types that are only known while the program runs; a function does the same |
 | `PointLight`, `SpotLight`, `RectLight` | accepted and not drawn, as in CairoMakie |
 | `snap` of sliders, `restriction` of `Textbox`, `fixrmin` and `normalize_theta_ticks` of `PolarAxis` | accepted, not used: they only change how the mouse and keyboard behave in a window |
-| `boundingbox` of text and of plots in a `PolarAxis` in pixels | `boundingbox` gives data units; `string_extent!` measures text |
 | `gridnest!`, `labelslider!`, `labelslidergrid!`, `axis3d!`, the `old_cam3d` cameras | undocumented, deprecated or old in Makie; use `GridLayout`, `SliderGrid`, `Axis3` and `cam3d!` |
-| affine units such as °C | drawn on their own; they cannot share an axis with K |
+
+## What is missing
+
+| Part of Makie | What works |
+|---|---|
+| `boundingbox` in pixels, of text and of plots in a `PolarAxis` | `boundingbox` gives data units; `string_extent!` measures text |
+| affine units such as °C on one axis with K | each on an axis of its own |
 
 ## What differs on purpose
 
 See "Different from Makie on purpose" in `CHANGELOG.md`.
-
----
-
-The rest of this file is the audit of 2026-07-14. Its numbers are for CanvasMakie and for the
-older subset. The reference pictures and the older set were measured again on 2026-12-24, see above.
-The one new failure, "Heatmap Shader", also fails with version 0.3.3.
-
-## Audit of 2026-07-14
-
-This audit separates two products that share the draw layer:
-
-- **CanvasMakie** is a real `MakieScreen` and is measured against Makie's 2D
-  reference images.
-- **WasmMakie's static core** is the host-agnostic, concrete-typed API that
-  WasmTarget compiles. It intentionally does not embed Makie's Observable or
-  window-event runtime; Therapy and Snapshot schedule complete recomputations.
-
-“Parity” below therefore means useful source/API compatibility and equivalent
-2D output, not an unsupported claim that every Makie program compiles unchanged.
-
-## Current evidence
-
-| Gate | Current evidence |
-|---|---|
-| Makie 2D references | 150/166 (90.4%) |
-| static-core corpus vs real Makie | 32/32 within its recorded threshold |
-| wasm vs host command streams | 14/14 bit-identical |
-| static-core test scaffold | 137/137 before this audit; new limit/poly cases added |
-| redraw budget | about 1.8 ms median in the committed budget ledger |
-| module budget | about 189 KB gzip in the committed budget ledger |
-
-The 16 reference misses are explicit, not hidden:
-
-- contour level/color rendering (1);
-- subpixel scatter, marker offsets/rotation, and image-marker billboard behavior (4);
-- LaTeX-after-construction and wrapped labels (2);
-- nonlinear triplot/Voronoi transforms, transformed arrows, arrow z-order, and
-  quiver (5);
-- one pie case errors loudly because CanvasMakie does not implement pattern
-  fills;
-- three cases are recorded unsupported: streamplot animation, line-color
-  animation, and scatter glow without a reference image for this backend pin.
-
-Authoritative details are in `reftests/scores_*.tsv`; regeneration is documented
-in `CanvasMakie/CONFORMANCE.md`.
-
-## High-value static-core surface
-
-Supported families include lines/scatter, bars, heatmap/image, contours,
-polygons and bands, hist/density, error/range bars, stairs/stem, pie/box/violin,
-series/waterfall, 2D mesh/surface/meshscatter, legends, colorbars, grids, axis
-decorations, spans/segments, and labels/titles configured through `Axis`.
-
-This audit closes two common source-compatibility gaps using the existing typed
-model and renderer:
-
-- `limits!`, `xlims!`, `ylims!`, and `autolimits!`, including one-sided
-  automatic limits (`nothing`) and reversed axes;
-- public `poly!` for Makie-style vectors of 2-tuples and x/y vectors.
-
-## Prioritized remaining work
-
-1. `text!` annotations and 2D `arrows!`/quiver are the largest ordinary plotting
-   gaps. They should reuse the existing text layout and segment/poly draw paths,
-   then enter both the real-Makie and wasm differential corpora.
-2. Scatter marker offsets/rotation are the largest primitive reference delta;
-   fix the shared draw transform rather than tuning reference images.
-3. Nonlinear plot transforms need one typed transformation contract shared by
-   limits and drawing; recipe-specific coordinate rewrites would be brittle.
-4. Pattern fills are lower priority but must remain a loud error until a
-   Canvas2D pattern resource contract exists.
-5. Picking, camera controls, and Makie's in-process Observable/event loop are not
-   implied by the static core. Hosts provide reactive scheduling; a future input
-   protocol should be designed at the backend boundary rather than copied into
-   individual plots.
 
 ## Interactive-frame contract
 

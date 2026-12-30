@@ -72,9 +72,11 @@ wasm = compile_figure(draw_wave, ())
 write("live.html", wasm_html_snippet(wasm, "draw_wave"; width = 640, height = 420))
 ```
 
+Compiling happens once, on your computer. The first figure of a Julia session takes about a minute, and the next ones less. Readers of the page don't wait for it.
+
 ## Add sliders and buttons
 
-With [Therapy.jl](https://github.com/GroupTherapyOrg/Therapy.jl), a slider sets a signal and the figure is drawn again:
+With [Therapy.jl](https://github.com/GroupTherapyOrg/Therapy.jl), a slider sets a signal and the figure is drawn again. This is `src/components/Wave.jl` of an app; `Wave()` puts it on a page. [Getting started with Therapy](https://grouptherapyorg.github.io/Therapy.jl/getting-started/) shows the other two files.
 
 ```julia
 using Therapy
@@ -102,7 +104,9 @@ Figures also appear in Pluto notebooks, and [Snapshot.jl](https://github.com/Gro
 
 ## What is included
 
-WasmMakie draws nearly everything CairoMakie does: 2D and 3D plots, themes, colormaps, layouts, legends, LaTeX, dates and units. More than 300 figures and 8,000 settings were compared with CairoMakie. [The audit](PARITY_AUDIT.md) lists the results and what is missing, such as `volume` and `@recipe`.
+WasmMakie draws nearly everything CairoMakie does: 2D and 3D plots, themes, colormaps, layouts, legends, LaTeX, dates and units. More than 300 figures and 8,000 settings were compared with CairoMakie. [The audit](PARITY_AUDIT.md) lists the results.
+
+Some parts of Makie are left out on purpose, because in a browser the page holds the state. Use [signals](https://grouptherapyorg.github.io/WasmMakie.jl/signals/) for `Observable` and `@lift`, a function for `@recipe`, and a figure that moves by itself for `record`.
 
 A live figure is small: the ones on the Beautiful Makie page are 65 to 145 KB each, compressed.
 

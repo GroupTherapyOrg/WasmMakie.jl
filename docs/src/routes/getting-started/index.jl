@@ -16,7 +16,7 @@
         ("three-d", "3D"),
         ("included", "What is included"),
         ("types", "Code that compiles"),
-        ("missing", "Not included yet"),
+        ("left-out", "Left out on purpose"),
     ]
 
     static_code = """using WasmMakie
@@ -102,6 +102,9 @@ end"""
                 "A saved plot is a finished drawing. To redraw it with new numbers in the browser, compile the function that builds it:",
             ),
             CodeBlock(wasm_code; lang = "julia"),
+            prose(
+                "Compiling happens once, on your computer. The first figure of a Julia session takes about a minute, and the next ones less. Readers of the page don't wait for it.",
+            ),
             prose("To add sliders and buttons, continue with ", page("/signals/", "Signals"), "."),
         ),
         section(
@@ -143,14 +146,17 @@ end"""
             CodeBlock(types_code; lang = "julia"),
         ),
         section(
-            "missing", "Not included yet",
+            "left-out", "Left out on purpose",
+            prose(
+                "Like CairoMakie, WasmMakie draws a figure. In the browser the page holds the state and draws the figure again, so a few parts of Makie have another form here:",
+            ),
             Ul(
                 :class => "wm-prose list-disc pl-5 space-y-2",
-                Li(c("volume"), ". CairoMakie does not draw it either."),
-                Li(c("@recipe"), ". Write a function that calls other plots instead."),
+                Li(c("Observable"), " and ", c("@lift"), ". Use ", page("/signals/", "signals"), "."),
+                Li(c("@recipe"), ". Write a function that calls other plots."),
                 Li("Zooming and panning with the mouse. Connect a control to the limits, as in ", page("/signals/", "Signals"), "."),
-                Li("Makie's ", c("Observable"), "s. Use ", page("/signals/", "signals"), " instead."),
-                Li("Videos and ", c("record"), ". A live figure can move by itself."),
+                Li(c("record"), ". A live figure can move by itself."),
+                Li(c("volume"), ". CairoMakie does not draw it either."),
             ),
         ),
     )
